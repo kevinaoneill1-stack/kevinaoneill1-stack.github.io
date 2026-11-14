@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en-IE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Travel – My Trips</title>
+<meta name="robots" content="noindex">
+<meta name="description" content="View and edit your Travel app trips. Changes sync with the app.">
+<script type="importmap">
+{
+  "imports": {
+    "firebase/app": "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js",
+    "firebase/auth": "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js",
+    "firebase/firestore": "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js"
+  }
+}
+</script>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#/">Travel</a>
+  <span class="sync" id="sync" hidden></span>
+  <span class="spacer"></span>
+  <span class="who" id="who"></span>
+  <button class="ghost" id="settingsBtn" hidden title="Settings">Settings</button>
+  <button class="ghost" id="signOutBtn" hidden>Sign out</button>
+</header>
+
+<main id="loading" class="center"><p class="muted">Loading…</p></main>
+
+<!-- Sign in -->
+<main id="signin" class="center" hidden>
+  <form class="card signin" id="signinForm">
+    <h1>Sign in</h1>
+    <p class="muted">Use the email and password of your Travel app Cloud Sync account
+      (Settings › Cloud Sync in the app).</p>
+    <label>Email <input type="email" name="email" autocomplete="username" required></label>
+    <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+    <p class="error" id="signinError" hidden></p>
+    <p class="note" id="signinNote" hidden></p>
+    <button class="primary" type="submit">Sign in</button>
+    <button class="link" type="button" id="resetBtn">Forgot password?</button>
+  </form>
+</main>
+
+<!-- Signed in -->
+<main id="app" class="layout" hidden>
+  <aside class="list" id="listPane">
+    <div class="list-head">
+      <input type="search" id="search" placeholder="Search trips" aria-label="Search trips">
+      <button class="primary" id="newTripBtn">New trip</button>
+    </div>
+    <div id="tripList"></div>
+  </aside>
+  <section class="detail" id="detailPane"></section>
+</main>
+
+<!-- Trip editor -->
+<dialog id="tripDialog">
+  <form method="dialog" id="tripForm" class="editor">
+    <h2 id="tripDialogTitle">Trip</h2>
+    <label>Name <input name="title" required></label>
+    <label>Destination <input name="destination"></label>
+    <div class="row">
+      <label>Start <input type="datetime-local" name="startDate" required></label>
+      <label>End <input type="datetime-local" name="endDate" required></label>
+    </div>
+    <div class="row">
+      <label>Status <select name="status"></select></label>
+      <label>Budget <input name="plannedBudgetAmount" inputmode="decimal"></label>
+      <label class="narrow">Currency <input name="plannedBudgetCurrencyCode" list="currencies" maxlength="3"></label>
+    </div>
+    <label>Summary <textarea name="summary" rows="2"></textarea></label>
+    <label>Notes <textarea name="notes" rows="3"></textarea></label>
+    <p class="error" data-error hidden></p>
+    <div class="actions">
+      <button class="danger" type="button" data-delete>Delete trip</button>
+      <span class="spacer"></span>
+      <button type="button" data-cancel>Cancel</button>
+      <button class="primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Itinerary item editor -->
+<dialog id="itemDialog">
+  <form method="dialog" id="itemForm" class="editor">
+    <h2 id="itemDialogTitle">Itinerary item</h2>
+    <div class="row">
+      <label>Type <select name="category"></select></label>
+      <label class="grow">Title <input name="title" placeholder="e.g. Dublin to Rome"></label>
+    </div>
+    <div class="row">
+      <label>Start <input type="datetime-local" name="startDate" required></label>
+      <label>End <input type="datetime-local" name="endDate" required></label>
+    </div>
+    <div class="row route">
+      <label>From <input name="departureLocation"></label>
+      <label>To <input name="arrivalLocation"></label>
+    </div>
+    <label class="place">Location <input name="location"></label>
+    <div class="row">
+      <label>Confirmation no. <input name="confirmationNumber"></label>
+      <label>Provider <select name="providerID"></select></label>
+    </div>
+    <div class="row">
+      <label>Cost <input name="costAmount" inputmode="decimal"></label>
+      <label class="narrow">Currency <input name="currencyCode" list="currencies" maxlength="3"></label>
+      <label>Rating <select name="rating"></select></label>
+    </div>
+    <label class="subtrip">Sub-trip <select name="subTripID"></select></label>
+    <label class="check"><input type="checkbox" name="isConfirmed"> Confirmed</label>
+    <label>Details <textarea name="details" rows="2"></textarea></label>
+    <label>Notes <textarea name="notes" rows="2"></textarea></label>
+    <div class="cruise" data-cruise hidden></div>
+    <p class="error" data-error hidden></p>
+    <div class="actions">
+      <button class="danger" type="button" data-delete>Delete item</button>
+      <span class="spacer"></span>
+      <button type="button" data-cancel>Cancel</button>
+      <button class="primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Settings -->
+<dialog id="settingsDialog">
+  <form method="dialog" id="settingsForm" class="editor">
+    <h2>Settings</h2>
+    <label>Itinerary clock (time zone)
+      <input name="zone" list="zones" placeholder="Europe/Dublin">
+    </label>
+    <p class="muted small">Use the same zone as the app (Settings › Itinerary Times, normally
+      Europe/Dublin) so times read exactly as they do in the app.</p>
+    <p class="error" data-error hidden></p>
+    <div class="actions">
+      <span class="spacer"></span>
+      <button type="button" data-cancel>Cancel</button>
+      <button class="primary" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<datalist id="currencies"></datalist>
+<datalist id="zones"></datalist>
+<div class="toast" id="toast" hidden></div>
+</body>
+</html>
