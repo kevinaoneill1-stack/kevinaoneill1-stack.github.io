@@ -14,7 +14,7 @@ import {
 } from 'firebase/firestore';
 import * as C from './core.js';
 import { summaryHtml, expandedHtml } from './views.js';
-import { renderTripMap } from './map.js';
+import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js';
 
 // The app's own web configuration (lib/firebase_options.dart). These values
 // identify the project; access to data is protected by sign-in and the
@@ -944,6 +944,26 @@ $('itemForm').querySelector('[data-delete]').addEventListener('click', async () 
 
 // Settings --------------------------------------------------------------
 
+const deviceZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || C.DEFAULT_ZONE; } catch { return C.DEFAULT_ZONE; } };
+
+const geoCount = placeCacheSize;
+
+/** "Now on this clock: Mon 30 Nov 2026, 14:32" under the zone box. */
+function updateZoneNow() {
+  const z = $('settingsForm').zone.value.trim() || C.DEFAULT_ZONE;
+  const el = $('zoneNow');
+  if (!C.isValidZone(z)) { el.textContent = 'Not a known time zone yet – use a name like Europe/Dublin.'; el.classList.add('warn'); return; }
+  el.classList.remove('warn');
+  const w = C.toWall(new Date().toISOString(), z);
+  el.textContent = `Now on this clock: ${C.fmtDate(w)}, ${C.fmtTime(w)}`;
+}
+
+function updateGeoCount() {
+  const n = geoCount();
+  $('geoCount').textContent = n ? `${n} place${n === 1 ? '' : 's'} saved in this browser` : 'No places saved in this browser';
+  $('geoClear').disabled = !n;
+}
+
 $('settingsBtn').addEventListener('click', () => {
   const form = $('settingsForm');
   form.zone.value = state.zone;
@@ -952,7 +972,26 @@ $('settingsBtn').addEventListener('click', () => {
   if (!zones.childElementCount && Intl.supportedValuesOf) {
     zones.innerHTML = Intl.supportedValuesOf('timeZone').map(z => `<option value="${esc(z)}">`).join('');
   }
+  $('zoneDevice').textContent = `This computer (${deviceZone()})`;
+  $('setEmail').textContent = state.user?.email || '';
+  updateZoneNow();
+  updateGeoCount();
   $('settingsDialog').showModal();
+});
+
+$('settingsForm').zone.addEventListener('input', updateZoneNow);
+$('settingsForm').addEventListener('click', e => {
+  const b = e.target.closest('[data-zone]');
+  if (!b) return;
+  $('settingsForm').zone.value = b.dataset.zone === 'device' ? deviceZone() : b.dataset.zone;
+  updateZoneNow();
+});
+$('setSignOut').addEventListener('click', () => { $('settingsDialog').close(); signOut(auth); });
+$('geoClear').addEventListener('click', () => {
+  clearPlaceCache();
+  updateGeoCount();
+  if (currentTab() === 'map') { delete $('detailPane').dataset.map; renderDetail(); }
+  toast(currentTab() === 'map' ? 'Saved places cleared – looking them up again now.' : 'Saved places cleared. They are looked up again when a map opens.', 5000);
 });
 
 $('settingsForm').addEventListener('submit', e => {

@@ -18,8 +18,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<link rel="stylesheet" href="style.css?v=9">
-<script type="module" src="app.js?v=9"></script>
+<link rel="stylesheet" href="style.css?v=10">
+<script type="module" src="app.js?v=10"></script>
 </head>
 <body>
 <header class="topbar">
@@ -176,20 +176,46 @@
 </dialog>
 
 <!-- Settings -->
-<dialog id="settingsDialog">
-  <form method="dialog" id="settingsForm" class="editor">
-    <h2>Settings</h2>
-    <label>Itinerary clock (time zone)
-      <input name="zone" list="zones" placeholder="Europe/Dublin">
-    </label>
-    <p class="muted small">Use the same zone as the app (Settings › Itinerary Times, normally
-      Europe/Dublin) so times read exactly as they do in the app.</p>
-    <p class="error" data-error hidden></p>
-    <div class="actions">
-      <span class="spacer"></span>
-      <button type="button" data-cancel>Cancel</button>
-      <button class="primary" type="submit">Save</button>
+<dialog id="settingsDialog" class="medium">
+  <form method="dialog" id="settingsForm" class="editor sectioned">
+    <header class="ed-head">
+      <h2>Settings</h2>
+      <button type="button" class="ghost ed-close" data-cancel aria-label="Close">✕</button>
+    </header>
+    <div class="ed-body">
+      <fieldset>
+        <legend>Itinerary clock</legend>
+        <label>Time zone <input name="zone" list="zones" placeholder="Europe/Dublin" autocomplete="off" spellcheck="false"></label>
+        <div class="ff-actions quiet">
+          <button type="button" class="ghost" data-zone="Europe/Dublin">Europe/Dublin</button>
+          <button type="button" class="ghost" data-zone="device" id="zoneDevice">This computer</button>
+        </div>
+        <p class="muted small" id="zoneNow"></p>
+        <p class="muted small">Use the same zone as the app (Settings › Itinerary Times, normally Europe/Dublin) so times read
+          exactly as they do in the app. This is saved in this browser only.</p>
+      </fieldset>
+      <fieldset>
+        <legend>Account</legend>
+        <div class="set-row"><span>Signed in as <strong id="setEmail"></strong></span>
+          <button type="button" id="setSignOut">Sign out</button></div>
+        <p class="muted small">Trips sync live with the Travel app (Cloud Sync).</p>
+      </fieldset>
+      <fieldset>
+        <legend>Map</legend>
+        <div class="set-row"><span id="geoCount" class="muted"></span>
+          <button type="button" id="geoClear">Clear saved places</button></div>
+        <p class="muted small">Places not in your Destinations are looked up once and remembered in this browser. Clear them if a
+          place shows in the wrong spot; adding it as a Destination in the app is the surest fix.</p>
+      </fieldset>
     </div>
+    <footer class="ed-foot">
+      <p class="error" data-error hidden></p>
+      <div class="actions">
+        <span class="spacer"></span>
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </footer>
   </form>
 </dialog>
 

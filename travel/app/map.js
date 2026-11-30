@@ -13,6 +13,15 @@ try { localStorage.removeItem('travel.geo.v1'); } catch { /* ignore */ }
 const cache = (() => { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch { return {}; } })();
 const saveCache = () => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* ignore */ } };
 
+/** Places looked up and remembered in this browser. */
+export const placeCacheSize = () => Object.keys(cache).length;
+
+/** Forgets every remembered place (they are looked up again). */
+export function clearPlaceCache() {
+  for (const k of Object.keys(cache)) delete cache[k];
+  try { localStorage.removeItem(CACHE_KEY); } catch { /* ignore */ }
+}
+
 const COLORS = { Flight: '#ff2d55', Hotel: '#32ade6', 'Car Hire': '#34c759', 'Public Transport': '#ff9f0a', Transfer: '#ff9f0a', Taxi: '#ff9f0a' };
 const CRUISE_COLORS = ['#af52de', '#40d9d1', '#ffd60a', '#d99461', '#5e5ce6', '#f28cf2', '#99ccd9', '#b0b0b8'];
 const JOURNEYS = new Set(['Flight', 'Public Transport', 'Transfer', 'Taxi', 'Car Hire', 'Cruise']);

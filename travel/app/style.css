@@ -323,6 +323,10 @@ dialog.medium { width: min(620px, calc(100vw - 24px)); }
   .editor.sectioned { max-height: 100dvh; height: 100dvh; }
 }
 
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+#zoneNow { color: var(--text); }
+#zoneNow.warn { color: var(--warn); }
+
 /* Cruise stop editor */
 .stops-head { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
 .stops-head .legend-like { margin: 0; }
