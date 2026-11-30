@@ -18,8 +18,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<link rel="stylesheet" href="style.css?v=6">
-<script type="module" src="app.js?v=6"></script>
+<link rel="stylesheet" href="style.css?v=7">
+<script type="module" src="app.js?v=7"></script>
 </head>
 <body>
 <header class="topbar">
@@ -88,43 +88,67 @@
 </dialog>
 
 <!-- Itinerary item editor -->
-<dialog id="itemDialog">
-  <form method="dialog" id="itemForm" class="editor">
-    <h2 id="itemDialogTitle">Itinerary item</h2>
-    <div class="row">
-      <label>Type <select name="category"></select></label>
-      <label class="grow">Title <input name="title" placeholder="e.g. Dublin to Rome"></label>
+<dialog id="itemDialog" class="wide">
+  <form method="dialog" id="itemForm" class="editor sectioned">
+    <header class="ed-head">
+      <h2 id="itemDialogTitle">Itinerary item</h2>
+      <button type="button" class="ghost ed-close" data-cancel aria-label="Close">✕</button>
+    </header>
+    <div class="ed-body">
+      <fieldset>
+        <legend>What &amp; when</legend>
+        <div class="row">
+          <label>Type <select name="category"></select></label>
+          <label class="grow">Title <input name="title" placeholder="e.g. DUB - MAD (IB1884)"></label>
+        </div>
+        <div class="row">
+          <label>Start <input type="datetime-local" name="startDate" required></label>
+          <label>End <input type="datetime-local" name="endDate" required></label>
+        </div>
+      </fieldset>
+      <fieldset class="where">
+        <legend>Where</legend>
+        <div class="row route">
+          <label>From <input name="departureLocation"></label>
+          <label>To <input name="arrivalLocation"></label>
+        </div>
+        <label class="place">Location <input name="location"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Booking</legend>
+        <div class="row">
+          <label>Provider <select name="providerID"></select></label>
+          <label>Confirmation no. <input name="confirmationNumber"></label>
+        </div>
+        <div class="row align-end">
+          <label class="subtrip">Sub-trip <select name="subTripID"></select></label>
+          <label class="switch"><input type="checkbox" name="isConfirmed"><span class="track"></span><span><strong>Confirmed</strong></span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Cost</legend>
+        <div class="row">
+          <label>Amount <input name="costAmount" inputmode="decimal" placeholder="0.00"></label>
+          <label class="narrow">Currency <input name="currencyCode" list="currencies" maxlength="3"></label>
+          <label>Rating <select name="rating"></select></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Notes</legend>
+        <label>Details <textarea name="details" rows="2"></textarea></label>
+        <label>Notes <textarea name="notes" rows="2"></textarea></label>
+      </fieldset>
+      <div class="cruise" data-cruise hidden></div>
     </div>
-    <div class="row">
-      <label>Start <input type="datetime-local" name="startDate" required></label>
-      <label>End <input type="datetime-local" name="endDate" required></label>
-    </div>
-    <div class="row route">
-      <label>From <input name="departureLocation"></label>
-      <label>To <input name="arrivalLocation"></label>
-    </div>
-    <label class="place">Location <input name="location"></label>
-    <div class="row">
-      <label>Confirmation no. <input name="confirmationNumber"></label>
-      <label>Provider <select name="providerID"></select></label>
-    </div>
-    <div class="row">
-      <label>Cost <input name="costAmount" inputmode="decimal"></label>
-      <label class="narrow">Currency <input name="currencyCode" list="currencies" maxlength="3"></label>
-      <label>Rating <select name="rating"></select></label>
-    </div>
-    <label class="subtrip">Sub-trip <select name="subTripID"></select></label>
-    <label class="check"><input type="checkbox" name="isConfirmed"> Confirmed</label>
-    <label>Details <textarea name="details" rows="2"></textarea></label>
-    <label>Notes <textarea name="notes" rows="2"></textarea></label>
-    <div class="cruise" data-cruise hidden></div>
-    <p class="error" data-error hidden></p>
-    <div class="actions">
-      <button class="danger" type="button" data-delete>Delete item</button>
-      <span class="spacer"></span>
-      <button type="button" data-cancel>Cancel</button>
-      <button class="primary" type="submit">Save</button>
-    </div>
+    <footer class="ed-foot">
+      <p class="error" data-error hidden></p>
+      <div class="actions">
+        <button class="danger" type="button" data-delete>Delete item</button>
+        <span class="spacer"></span>
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </footer>
   </form>
 </dialog>
 

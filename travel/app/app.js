@@ -608,7 +608,7 @@ function changedFields(initial, current) {
 }
 
 function wireDialog(dialog) {
-  dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
+  for (const b of dialog.querySelectorAll('[data-cancel]')) b.addEventListener('click', () => dialog.close());
 }
 for (const d of ['tripDialog', 'itemDialog', 'settingsDialog']) wireDialog($(d));
 
@@ -767,11 +767,11 @@ function stopRowHtml(s) {
   const day = w => C.wallDay(w || ''), time = w => C.fmtTime(w || '');
   return `<div class="stop ${sea ? 'sea' : ''}" data-id="${esc(s.id || '')}">
     <input class="s-place" value="${esc(s.placeName)}" list="stopNames" placeholder="Port" aria-label="Port">
-    <div class="s-when"><span class="muted small">Arrive</span>
+    <div class="s-when"><span class="s-lab">Arrive</span>
       <input type="date" class="s-ad" value="${esc(day(s.arrival))}" aria-label="Arrival date">
       <input type="time" class="s-at" value="${esc(time(s.arrival))}" ${s.arrivalAllDay ? 'disabled' : ''} aria-label="Arrival time">
       <label class="check small"><input type="checkbox" class="s-aall" ${s.arrivalAllDay ? 'checked' : ''}> All day</label></div>
-    <div class="s-when"><span class="muted small">Depart</span>
+    <div class="s-when"><span class="s-lab">Depart</span>
       <input type="date" class="s-dd" value="${esc(day(s.departure))}" aria-label="Departure date">
       <input type="time" class="s-dt" value="${esc(time(s.departure))}" ${s.departureAllDay ? 'disabled' : ''} aria-label="Departure time">
       <label class="check small"><input type="checkbox" class="s-dall" ${s.departureAllDay ? 'checked' : ''}> All day</label></div>
@@ -783,12 +783,13 @@ function buildCruiseEditor(trip, item) {
   const box = $('itemForm').querySelector('[data-cruise]');
   const stops = item ? C.cruiseStops(item, state.zone) : [];
   const activities = item && item.category === 'Cruise' ? C.cruiseActivities(item, trip) : [];
-  box.innerHTML = `<div class="stops-head"><strong>Cruise stops</strong><span class="spacer"></span>
-      <button type="button" data-stop-add="port">Add port</button>
-      <button type="button" data-stop-add="sea">Add sea day</button></div>
+  box.innerHTML = `<div class="stops-head"><span class="legend-like">Cruise stops</span><span class="spacer"></span>
+      <button type="button" data-stop-add="port">+ Port</button>
+      <button type="button" data-stop-add="sea">+ Sea day</button></div>
+    <div class="stop stop-cols" aria-hidden="true"><span>Port</span><span>Arrive</span><span>Depart</span><span></span></div>
     <div id="stopRows">${stops.map(stopRowHtml).join('')}</div>
     <p class="muted small" id="noStops" ${stops.length ? 'hidden' : ''}>No ports yet. Times are local times at each port.</p>
-    ${activities.length ? `<div class="activities"><strong>Cruise activities</strong>
+    ${activities.length ? `<div class="activities"><span class="legend-like">Cruise activities</span>
       ${activities.map(a => {
         const w = wall(a.startDate);
         return `<button type="button" class="ghost act" data-open-item="${esc(a.id)}">${C.categoryIcon(a.category)} ${esc(a.title || a.category)}
