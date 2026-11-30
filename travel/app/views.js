@@ -77,19 +77,31 @@ export function expandedHtml(trip, zone) {
   const rows = C.expandedRows(trip, zone);
   if (!rows.length) return '<p class="muted">Nothing to show – no itinerary items yet.</p>';
   const today = C.wallDay(C.nowWall());
+  let lastDay = '';
+  let inCruise = false; // rows under a cruise share its colour strip
   const html = rows.map(r => {
-    const cls = r.sub ? (r.item ? 'x-sub x-activity' : 'x-sub') : rowClass(r.item, zone, today);
-    const marker = r.sub ? '<span class="muted">↳</span>' : dot(r.confirmed);
+    const day = C.wallDay(r.date);
+    const first = day !== lastDay;
+    lastDay = day;
+    if (!r.sub) inCruise = r.item?.category === 'Cruise';
+    const kind = r.sub ? (r.item ? 'x-activity' : (r.type === 'At Sea' ? 'x-sea' : 'x-port')) : '';
+    const cls = ['x-row', r.sub ? 'x-sub' : rowClass(r.item, zone, today), kind, r.sub && inCruise ? 'x-in-cruise' : '', first ? 'first' : '']
+      .filter(Boolean).join(' ');
+    const marker = r.sub ? '<span class="x-arrow">↳</span>' : dot(r.confirmed);
     const pn = !r.sub && r.item ? C.costPerNight(r.item, zone) : null;
-    const title = pn === null ? esc(r.title) : `${esc(r.title)} <span class="pn">(${esc(money(pn, r.item.currencyCode))} / night)</span>`;
+    const icon = r.item ? C.categoryIcon(r.item.category) : (r.type === 'At Sea' ? '🌊' : '⚓');
     const clickable = r.item ? ` data-act="edit-item" data-id="${esc(r.item.id)}"` : '';
-    return `<div class="x-row ${cls}"${clickable}>
+    return `<div class="${cls}"${clickable}>
       <span class="x-mark">${marker}</span>
-      <span class="x-date">${esc(C.fmtDate(r.date))}</span>
-      <span class="x-type">${esc(r.type)}</span>
+      <span class="x-date">${first ? esc(shortDay(r.date)) : ''}</span>
       <span class="x-time">${esc(r.time)}</span>
-      <span class="x-title">${title}</span>
+      <span class="x-type"><span aria-hidden="true">${icon}</span> ${esc(r.type)}</span>
+      <span class="x-title">${esc(r.title)}</span>
+      <span class="x-pn">${pn === null ? '' : `${esc(money(pn, r.item.currencyCode))}<small> / night</small>`}</span>
     </div>`;
   }).join('');
-  return `<div class="expanded">${html}</div>${averages(trip, zone)}`;
+  return `<div class="expanded">
+    <div class="x-row x-head"><span></span><span>Date</span><span>Time</span><span>Type</span><span>Title</span><span class="x-pn">Per night</span></div>
+    ${html}</div>${averages(trip, zone)}
+    <p class="muted small">Click an item to edit it. Ports and sea days are changed in the cruise.</p>`;
 }

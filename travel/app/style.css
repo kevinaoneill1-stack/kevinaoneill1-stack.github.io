@@ -178,30 +178,42 @@ table.summary .c-money { font-weight: 600; }
   table.summary tr.r-cruise { background: rgb(175 82 222 / .14); border-left-color: #af52de; }
   table.summary tr.r-today { background: rgb(158 158 158 / .22); border-left-color: #9e9e9e; }
 }
-.x-row.r-flight { background: rgb(255 45 85 / .13); box-shadow: inset 4px 0 #ff2d55; }
-.x-row.r-hotel { background: rgb(50 173 230 / .14); box-shadow: inset 4px 0 #32ade6; }
-.x-row.r-cruise { background: rgb(175 82 222 / .14); box-shadow: inset 4px 0 #af52de; }
-.x-row.r-today { background: rgb(158 158 158 / .22); box-shadow: inset 4px 0 #9e9e9e; }
 .averages { margin: 12px 0 6px; display: grid; gap: 4px; padding: 10px 14px; border: 1px solid var(--line);
   border-radius: 12px; background: var(--card); font-size: .9rem; }
 .averages div { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
 /* Expanded Trip Summary */
-.expanded { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
-.x-row { display: grid; grid-template-columns: 22px 130px 130px 110px 1fr; gap: 6px; align-items: baseline;
-  padding: 7px 10px; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); font-size: .9rem; }
-.x-row:first-child { border-top: 0; }
+.expanded { border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--card); }
+.x-row { display: grid; grid-template-columns: 18px 96px 96px 150px minmax(0, 1fr) auto; gap: 8px; align-items: baseline;
+  padding: 7px 12px 7px 10px; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  border-left: 4px solid transparent; font-size: .88rem; }
+.x-row.first { border-top-color: var(--line); }
+.x-head { border-top: 0; font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+  position: sticky; top: 0; background: var(--card); }
 .x-row[data-act] { cursor: pointer; }
-.x-row .x-title { font-weight: 600; }
-.x-sub { padding-left: 28px; font-size: .86rem; }
-.x-sub .x-title { font-weight: 400; }
-.x-activity { background: rgb(156 39 176 / .12); }
-.x-type { color: var(--muted); }
-.pn { font-weight: 400; color: var(--muted); }
+.x-row[data-act]:hover { background-image: linear-gradient(color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent) 8%, transparent)); }
+.x-date { font-weight: 700; white-space: nowrap; }
+.x-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.x-type { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.x-title { font-weight: 600; min-width: 0; }
+.x-pn { text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+.x-pn small { font-weight: 400; color: var(--muted); }
+.x-sub .x-title { font-weight: 400; padding-left: 4px; }
+.x-sub .x-time, .x-sub .x-date { font-size: .84rem; }
+.x-arrow { color: var(--muted); }
+.x-sea .x-title { font-style: italic; color: var(--muted); }
+.x-activity { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.x-in-cruise { border-left-color: color-mix(in srgb, #af52de 60%, transparent); }
+.x-row.r-flight { background: rgb(255 45 85 / .13); border-left-color: #ff2d55; }
+.x-row.r-hotel { background: rgb(50 173 230 / .14); border-left-color: #32ade6; }
+.x-row.r-cruise { background: rgb(175 82 222 / .14); border-left-color: #af52de; }
+.x-row.r-today { background: rgb(158 158 158 / .22); border-left-color: #9e9e9e; }
 @media (max-width: 640px) {
-  .x-row { grid-template-columns: 20px 80px 1fr; grid-template-areas: "m d t" "m y s"; }
-  .x-mark { grid-area: m; } .x-date { grid-area: d; font-weight: 600; } .x-title { grid-area: t; }
-  .x-type { grid-area: y; font-size: .8rem; } .x-time { grid-area: s; font-size: .8rem; color: var(--muted); }
+  .x-head { display: none; }
+  .x-row { grid-template-columns: 14px 96px minmax(0, 1fr) auto; row-gap: 1px;
+    grid-template-areas: "m d t p" "m h y y"; }
+  .x-mark { grid-area: m; } .x-date { grid-area: d; font-size: .78rem; } .x-time { grid-area: h; font-size: .78rem; color: var(--muted); }
+  .x-type { grid-area: y; font-size: .78rem; } .x-title { grid-area: t; } .x-pn { grid-area: p; font-size: .82rem; }
 }
 
 /* Map */
