@@ -242,13 +242,47 @@ ol.places .pd { grid-area: d; color: var(--muted); font-size: .82rem; }
 @media (max-width: 640px) { .trip-map { height: 64vh; } .map-key { font-size: 10.5px; padding: 5px 8px; gap: 1px; } }
 
 /* Family & Friends */
-.share-card { display: grid; gap: 10px; padding: 14px 16px; }
-.share-card p { margin: 0; }
-label.check.dim { opacity: .55; }
-.share-items { display: grid; gap: 2px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; }
-.share-item { padding: 6px 0; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); align-items: flex-start; }
-.share-item:first-child { border-top: 0; }
-.link-box { word-break: break-all; background: var(--bg); padding: 8px 10px; border-radius: 8px; }
+.ff-card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 0 0 12px; display: grid; gap: 10px; }
+.ff-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ff-head h3 { margin: 0; font-size: 1rem; }
+.ff-btns { margin-left: auto; display: flex; gap: 2px; }
+.ff-badge { font-size: .75rem; font-weight: 700; padding: 1px 10px; border-radius: 99px; }
+.ff-badge.on { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.ff-badge.off { color: var(--muted); background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.ff-link { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg); border-radius: 10px; padding: 8px 8px 8px 12px; }
+.ff-link a:first-child { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; font-size: .9rem; color: var(--accent); }
+.button-like { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 7px 14px; text-decoration: none; color: inherit; }
+.button-like:hover { border-color: var(--accent); }
+.ff-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.ff-actions.quiet button { padding: 4px 8px; font-size: .88rem; }
+.ff-note { margin: 0; font-size: .8rem; color: var(--muted); }
+button.ghost.danger { color: var(--danger); }
+
+/* On/off switches */
+label.switch { display: grid; grid-template-columns: 44px 1fr; gap: 12px; align-items: center; color: var(--text); font-size: .95rem; cursor: pointer; }
+label.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+label.switch .track { width: 42px; height: 24px; border-radius: 99px; background: color-mix(in srgb, var(--muted) 40%, transparent); position: relative; transition: background .15s; }
+label.switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: transform .15s; }
+label.switch input:checked + .track { background: var(--accent); }
+label.switch input:checked + .track::after { transform: translateX(18px); }
+label.switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+label.switch.dim { opacity: .5; cursor: default; }
+
+/* Items to share */
+.ff-items { gap: 0; padding-bottom: 8px; }
+.ff-items .ff-head { margin-bottom: 4px; }
+.ff-day { font-weight: 700; font-size: .82rem; color: var(--muted); margin: 10px 0 2px; }
+.ff-item { display: grid; grid-template-columns: 22px 46px 24px minmax(0, 1fr); gap: 8px; align-items: center; padding: 6px 8px;
+  border-radius: 8px; color: var(--text); font-size: .92rem; cursor: pointer; border-left: 3px solid transparent; }
+.ff-item:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.ff-item input { width: 16px; height: 16px; margin: 0; }
+.ff-item[data-cat="Flight"] { border-left-color: #ff2d55; }
+.ff-item[data-cat="Hotel"] { border-left-color: #32ade6; }
+.ff-item[data-cat="Cruise"] { border-left-color: #af52de; }
+.ff-item.off { opacity: .5; }
+.ff-time { font-variant-numeric: tabular-nums; font-weight: 600; }
+.ff-title { min-width: 0; overflow-wrap: anywhere; }
 
 /* Cruise stop editor */
 .stops-head { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }

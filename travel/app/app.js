@@ -438,42 +438,62 @@ function sharingHtml(t) {
   const items = C.sortedItems(t);
   const f = state.follow;
   const link = f?.code ? `${FOLLOW_SITE}?k=${f.code}` : '';
-  let html = `<p class="muted">Family &amp; friends follow your trips on the Follow website, read only. They see only the trips and
-    items ticked here. Costs, confirmation numbers, documents and notes are never shared.</p>
-  <div class="card share-card">
-    <label class="check"><input type="checkbox" data-share="trip" ${shared ? 'checked' : ''}> Share this trip with family &amp; friends</label>
-    <label class="check ${shared ? '' : 'dim'}"><input type="checkbox" data-share="new" ${t.followNewItems !== false ? 'checked' : ''} ${shared ? '' : 'disabled'}>
-      Share new items automatically <span class="muted small">(items added later are shared unless you untick them)</span></label>
-  </div>`;
-  if (shared) {
-    const n = items.filter(i => isShared(t, i)).length;
-    html += `<h2 class="section">Itinerary items <span class="badge">${n} of ${items.length} shared</span>
-      <span class="spacer"></span><button class="ghost" data-act="share-all">All</button><button class="ghost" data-act="share-none">None</button></h2>`;
-    html += items.length ? `<div class="share-items">${items.map(i => {
-      const w = wall(i.startDate);
-      return `<label class="check share-item"><input type="checkbox" data-share-item="${esc(i.id)}" ${isShared(t, i) ? 'checked' : ''}>
-        <span>${C.categoryIcon(i.category)} <strong>${esc(i.title || i.category)}</strong>
-        <span class="muted small">${esc(C.fmtShort(w))} ${esc(C.fmtTime(w))} · ${esc(i.category)}</span></span></label>`;
-    }).join('')}</div>` : '<p class="muted">No itinerary items yet.</p>';
-  }
-  html += `<h2 class="section">Website link</h2><div class="card share-card">`;
+  const on = !!(f?.enabled && f?.code);
+
+  // Website link (for all shared trips)
+  let html = `<section class="ff-card">
+    <div class="ff-head"><h3>Website link</h3>
+      ${f ? `<span class="ff-badge ${on ? 'on' : 'off'}">${on ? 'On' : 'Off'}</span>` : ''}</div>`;
   if (!f) {
     html += '<p class="muted">Loading…</p>';
-  } else if (!f.enabled || !f.code) {
-    html += `<p>The link is <strong>off</strong>: nobody can see your trips.</p>
-      <div class="toolbar"><button class="primary" data-act="link-on">Switch the link on</button></div>`;
+  } else if (!on) {
+    html += `<p class="muted">Nobody can see your trips. Switch the link on, then send it to family and friends.</p>
+      <div class="ff-actions"><button class="primary" data-act="link-on">Switch the link on</button></div>`;
   } else {
-    html += `<p>The link is <strong>on</strong>. Anyone with it can follow your shared trips.</p>
-      <p class="link-box"><a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a></p>
-      <div class="toolbar">
-        <button data-act="link-copy">Copy link</button>
-        <button data-act="link-title">Website title${f.title ? `: ${esc(f.title)}` : ''}</button>
-        <button data-act="link-new" class="danger">Make a new link</button>
-        <button data-act="link-off">Switch off</button>
+    html += `<div class="ff-link"><a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a>
+        <button data-act="link-copy">Copy</button>
+        <a class="button-like" href="${esc(link)}" target="_blank" rel="noopener">Open</a></div>
+      <div class="ff-actions quiet">
+        <button class="ghost" data-act="link-title">Title: ${f.title ? esc(f.title) : '<span class="muted">not set</span>'}</button>
+        <button class="ghost" data-act="link-new">Make a new link</button>
+        <button class="ghost danger" data-act="link-off">Switch off</button>
       </div>`;
   }
-  html += `<p class="muted small">The Follow website is updated by the Travel app (personal edition) within seconds while it is
-    open on any of your devices – changes made here appear there the next time the app runs.</p></div>`;
+  html += `<p class="ff-note">Read only. Costs, confirmation numbers, documents and notes are never shared. The Follow website
+    is updated by the Travel app within seconds while it is open on any of your devices.</p></section>`;
+
+  // This trip
+  const n = items.filter(i => isShared(t, i)).length;
+  html += `<section class="ff-card">
+    <div class="ff-head"><h3>This trip</h3>
+      <span class="ff-badge ${shared ? 'on' : 'off'}">${shared ? `Shared · ${n} of ${items.length}` : 'Not shared'}</span></div>
+    <label class="switch"><input type="checkbox" data-share="trip" ${shared ? 'checked' : ''}><span class="track"></span>
+      <span><strong>Share this trip</strong><br><span class="muted small">Show it on the Follow website.</span></span></label>
+    <label class="switch ${shared ? '' : 'dim'}"><input type="checkbox" data-share="new" ${t.followNewItems !== false ? 'checked' : ''} ${shared ? '' : 'disabled'}><span class="track"></span>
+      <span><strong>Share new items automatically</strong><br><span class="muted small">Items added later are shared unless you untick them.</span></span></label>
+  </section>`;
+
+  // Items
+  if (shared) {
+    html += `<section class="ff-card ff-items">
+      <div class="ff-head"><h3>Itinerary items</h3><span class="muted small">${n} of ${items.length} shared</span>
+        <span class="ff-btns"><button class="ghost" data-act="share-all">All</button><button class="ghost" data-act="share-none">None</button></span></div>`;
+    if (!items.length) html += '<p class="muted">No itinerary items yet.</p>';
+    let lastDay = '';
+    for (const i of items) {
+      const w = wall(i.startDate);
+      const day = C.wallDay(w);
+      if (day !== lastDay) { html += `<div class="ff-day">${esc(C.fmtDay(w))}</div>`; lastDay = day; }
+      const yes = isShared(t, i);
+      html += `<label class="ff-item ${yes ? '' : 'off'}" data-cat="${esc(i.category)}">
+        <input type="checkbox" data-share-item="${esc(i.id)}" ${yes ? 'checked' : ''}>
+        <span class="ff-time">${esc(C.fmtTime(w))}</span>
+        <span class="ff-icon" aria-hidden="true">${C.categoryIcon(i.category)}</span>
+        <span class="ff-title">${esc(i.title || i.category)}<span class="muted small"> · ${esc(i.category)}</span></span>
+      </label>`;
+    }
+    html += '</section>';
+  }
   return html;
 }
 
