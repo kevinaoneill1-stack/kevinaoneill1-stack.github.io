@@ -31,35 +31,43 @@ function averages(trip, zone) {
   const all = C.tripAveragePerNight(trip, zone);
   if (!Object.keys(stay).length && !Object.keys(all).length) return '';
   return `<div class="averages">
-    ${Object.keys(stay).length ? `<div><span class="muted">Avg hotel &amp; cruise</span> ${esc(perNightText(stay))}</div>` : ''}
-    ${Object.keys(all).length ? `<div><span class="muted">Avg per night (all costs)</span> ${esc(perNightText(all))}</div>` : ''}
+    ${Object.keys(stay).length ? `<div><span class="muted">Average hotel &amp; cruise</span><strong>${esc(perNightText(stay))}</strong></div>` : ''}
+    ${Object.keys(all).length ? `<div><span class="muted">Average per night, all costs</span><strong>${esc(perNightText(all))}</strong></div>` : ''}
   </div>`;
 }
+
+const dayFmt = new Intl.DateTimeFormat('en-IE', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+/** "Wed 20 Jan" (the year is in the trip heading). */
+const shortDay = w => dayFmt.format(Date.UTC(+w.slice(0, 4), +w.slice(5, 7) - 1, +w.slice(8, 10)));
 
 /** The app's Trip Summary table: status, date, type, time, provider, title, confirmation, cost, per night. */
 export function summaryHtml(trip, zone) {
   const items = C.summaryOrder(trip, zone);
   if (!items.length) return '<p class="muted">No itinerary items yet.</p>';
   const today = C.wallDay(C.nowWall());
+  let lastDay = '';
   const rows = items.map(i => {
     const w = C.toWall(i.startDate, zone);
+    const day = C.wallDay(w);
+    const first = day !== lastDay;
+    lastDay = day;
     const pn = C.costPerNight(i, zone);
     const cost = Number(i.costAmount) > 0 ? money(i.costAmount, i.currencyCode) : '';
-    return `<tr class="${rowClass(i, zone, today)}" data-act="edit-item" data-id="${esc(i.id)}">
-      <td>${dot(i.isConfirmed)}</td>
-      <td class="nowrap">${esc(C.fmtDate(w))}</td>
-      <td class="nowrap">${C.categoryIcon(i.category)} ${esc(i.category)}</td>
-      <td class="num">${esc(C.fmtTime(w))}</td>
-      <td>${esc(i.providerName || '')}</td>
-      <td class="strong">${esc(C.parseNumberedTitle(i.title).title || i.category)}</td>
-      <td>${esc(i.confirmationNumber || '')}</td>
-      <td class="num">${esc(cost)}</td>
-      <td class="num">${pn === null ? '' : esc(money(pn, i.currencyCode))}</td>
+    return `<tr class="${rowClass(i, zone, today)}${first ? ' first' : ''}" data-cat="${esc(i.category)}" data-act="edit-item" data-id="${esc(i.id)}">
+      <td class="c-dot">${dot(i.isConfirmed)}</td>
+      <td class="c-date">${first ? esc(shortDay(w)) : ''}</td>
+      <td class="c-time num">${esc(C.fmtTime(w))}</td>
+      <td class="c-type"><span aria-hidden="true">${C.categoryIcon(i.category)}</span> ${esc(i.category)}</td>
+      <td class="c-title">${esc(C.parseNumberedTitle(i.title).title || i.category)}</td>
+      <td class="c-prov">${esc(i.providerName || '')}</td>
+      <td class="c-conf">${esc(i.confirmationNumber || '')}</td>
+      <td class="c-money num">${esc(cost)}</td>
+      <td class="c-money num">${pn === null ? '' : esc(money(pn, i.currencyCode))}</td>
     </tr>`;
   }).join('');
   return `<div class="table-wrap"><table class="summary">
-    <thead><tr><th></th><th>Date</th><th>Type</th><th>Time</th><th>Service Provider</th><th>Title</th>
-      <th>Confirmation</th><th class="num">Cost</th><th class="num">Per Night</th></tr></thead>
+    <thead><tr><th></th><th>Date</th><th>Time</th><th>Type</th><th>Title</th><th>Provider</th>
+      <th>Confirmation</th><th class="num">Cost</th><th class="num">Per night</th></tr></thead>
     <tbody>${rows}</tbody></table></div>${averages(trip, zone)}
     <p class="muted small">Click a row to edit the item.</p>`;
 }

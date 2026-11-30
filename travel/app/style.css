@@ -60,7 +60,7 @@ label.check input { width: auto; }
 .trip-row .s { font-size: .85rem; color: var(--muted); }
 .empty { padding: 30px 18px; color: var(--muted); }
 
-.detail { padding: 24px clamp(16px, 4vw, 40px) 60px; max-width: 900px; }
+.detail { padding: 24px clamp(16px, 4vw, 40px) 60px; max-width: 1180px; min-width: 0; }
 .detail h1 { margin: 0 0 4px; font-size: 1.7rem; line-height: 1.2; }
 .meta { color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
 .pill { display: inline-block; padding: 1px 10px; border-radius: 99px; font-size: .8rem; font-weight: 600;
@@ -124,23 +124,67 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .tabs a.on { color: var(--accent); border-bottom-color: var(--accent); }
 
 /* Trip Summary (as in the app) */
-.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-table.summary { border-collapse: collapse; width: 100%; font-size: .85rem; }
-table.summary th { text-align: left; font-weight: 700; padding: 8px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-table.summary td { padding: 7px 8px; border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); vertical-align: top; }
+.table-wrap { overflow: auto; max-height: 75vh; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+table.summary { border-collapse: separate; border-spacing: 0; width: 100%; font-size: .86rem; }
+table.summary th { position: sticky; top: 0; z-index: 1; background: var(--card); text-align: left; font-size: .75rem;
+  font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+  padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.summary td { padding: 8px 10px; vertical-align: top; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+table.summary tr.first td { border-top-color: var(--line); }
+table.summary tbody tr:first-child td { border-top: 0; }
 table.summary tbody tr { cursor: pointer; }
-table.summary tbody tr:hover td { filter: brightness(0.96); }
+table.summary tbody tr:hover td { background-image: linear-gradient(color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent) 8%, transparent)); }
+table.summary td.c-dot { width: 18px; padding-right: 0; border-left: 4px solid transparent; }
+table.summary .c-date { white-space: nowrap; font-weight: 700; min-width: 86px; }
+table.summary .c-time { width: 48px; }
+table.summary .c-type { white-space: nowrap; color: var(--muted); }
+table.summary .c-title { font-weight: 600; min-width: 180px; }
+table.summary .c-prov { color: var(--muted); min-width: 110px; }
+table.summary .c-conf { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; white-space: nowrap; }
+table.summary .c-money { font-weight: 600; }
 .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }
 .strong { font-weight: 600; }
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
 .dot.ok { background: #2e9e44; } .dot.no { background: #f1c40f; }
-.r-flight { background: rgb(233 30 99 / .55); }
-.r-hotel { background: rgb(0 188 212 / .45); }
-.r-cruise { background: rgb(156 39 176 / .42); }
-.r-today { background: rgb(158 158 158 / .34); }
-.averages { margin: 10px 2px; display: grid; gap: 2px; font-size: .9rem; }
-.averages .muted { display: inline-block; min-width: 200px; }
+/* Row colours as in the app, softened, with a strip on the left. */
+.r-flight td { background: rgb(255 45 85 / .13); } table.summary .r-flight td.c-dot { border-left-color: #ff2d55; }
+.r-hotel td { background: rgb(50 173 230 / .14); } table.summary .r-hotel td.c-dot { border-left-color: #32ade6; }
+.r-cruise td { background: rgb(175 82 222 / .14); } table.summary .r-cruise td.c-dot { border-left-color: #af52de; }
+.r-today td { background: rgb(158 158 158 / .22); } table.summary .r-today td.c-dot { border-left-color: #9e9e9e; }
+/* Phones: each summary row becomes a compact card. */
+@media (max-width: 640px) {
+  .table-wrap { max-height: none; overflow: visible; }
+  table.summary thead { display: none; }
+  table.summary, table.summary tbody { display: block; }
+  table.summary tr { display: grid; grid-template-columns: 12px 84px minmax(0, 1fr) auto; column-gap: 8px; row-gap: 1px;
+    grid-template-areas: "dot date title cost" "dot time prov pn" "dot type conf conf";
+    padding: 8px 10px 8px 8px; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); border-left: 4px solid transparent; }
+  table.summary tr:first-child { border-top: 0; }
+  table.summary tr.first { border-top-color: var(--line); }
+  table.summary td { display: block; padding: 0; border: 0 !important; background: none !important; min-width: 0; }
+  table.summary .c-dot { grid-area: dot; padding-top: 3px; }
+  table.summary .c-date { grid-area: date; font-size: .78rem; white-space: nowrap; }
+  table.summary .c-time { grid-area: time; width: auto; text-align: left; color: var(--muted); font-size: .8rem; }
+  table.summary .c-type { grid-area: type; font-size: .78rem; }
+  table.summary .c-title { grid-area: title; min-width: 0; }
+  table.summary .c-prov { grid-area: prov; min-width: 0; font-size: .8rem; }
+  table.summary .c-conf { grid-area: conf; font-size: .76rem; color: var(--muted); }
+  table.summary .c-money:nth-last-child(2) { grid-area: cost; }
+  table.summary .c-money:last-child { grid-area: pn; font-weight: 400; color: var(--muted); font-size: .8rem; }
+  table.summary .c-money:last-child:not(:empty)::after { content: " / night"; }
+  table.summary tr.r-flight { background: rgb(255 45 85 / .13); border-left-color: #ff2d55; }
+  table.summary tr.r-hotel { background: rgb(50 173 230 / .14); border-left-color: #32ade6; }
+  table.summary tr.r-cruise { background: rgb(175 82 222 / .14); border-left-color: #af52de; }
+  table.summary tr.r-today { background: rgb(158 158 158 / .22); border-left-color: #9e9e9e; }
+}
+.x-row.r-flight { background: rgb(255 45 85 / .13); box-shadow: inset 4px 0 #ff2d55; }
+.x-row.r-hotel { background: rgb(50 173 230 / .14); box-shadow: inset 4px 0 #32ade6; }
+.x-row.r-cruise { background: rgb(175 82 222 / .14); box-shadow: inset 4px 0 #af52de; }
+.x-row.r-today { background: rgb(158 158 158 / .22); box-shadow: inset 4px 0 #9e9e9e; }
+.averages { margin: 12px 0 6px; display: grid; gap: 4px; padding: 10px 14px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--card); font-size: .9rem; }
+.averages div { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
 /* Expanded Trip Summary */
 .expanded { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
