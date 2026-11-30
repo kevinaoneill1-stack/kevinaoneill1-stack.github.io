@@ -18,8 +18,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<link rel="stylesheet" href="style.css?v=8">
-<script type="module" src="app.js?v=8"></script>
+<link rel="stylesheet" href="style.css?v=9">
+<script type="module" src="app.js?v=9"></script>
 </head>
 <body>
 <header class="topbar">
@@ -52,8 +52,9 @@
 <main id="app" class="layout" hidden>
   <aside class="list" id="listPane">
     <div class="list-head">
-      <input type="search" id="search" placeholder="Search trips" aria-label="Search trips">
-      <button class="primary" id="newTripBtn">New trip</button>
+      <label class="search"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5 20 20" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <input type="search" id="search" placeholder="Search trips" title="Searches trip names, places, providers and booking references" aria-label="Search trips"></label>
+      <button class="primary" id="newTripBtn" title="New trip">+ New trip</button>
     </div>
     <div id="tripList"></div>
   </aside>

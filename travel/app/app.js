@@ -278,15 +278,28 @@ function renderList() {
     byYear.get(y).push(t);
   }
   const selected = currentTripId();
+  const today = C.wallDay(C.nowWall());
+  const dayMs = w => Date.UTC(+w.slice(0, 4), +w.slice(5, 7) - 1, +w.slice(8, 10));
   let html = '';
   for (const y of [...byYear.keys()].sort().reverse()) {
-    html += `<div class="year">${esc(y)}</div>`;
-    for (const t of byYear.get(y)) {
+    const list = byYear.get(y);
+    html += `<div class="year"><span>${esc(y)}</span><span class="count">${list.length} trip${list.length === 1 ? '' : 's'}</span></div>`;
+    for (const t of list) {
       const s = wall(t.startDate), e = wall(t.endDate);
-      html += `<a class="trip-row ${t.id === selected ? 'selected' : ''}" href="#/trip/${encodeURIComponent(t.id)}">
-        <div class="t">${esc(t.title || 'Untitled trip')}</div>
-        <div class="s">${esc(C.fmtShort(s))} – ${esc(C.fmtDate(e))}${t.destination ? ' · ' + esc(t.destination) : ''}
-          · <span class="st-${esc(t.status)}">${esc(t.status || 'Planned')}</span></div>
+      const sd = C.wallDay(s), ed = C.wallDay(e);
+      const n = C.nights(s, e);
+      const phase = today < sd ? 'future' : today > ed ? 'past' : 'now';
+      const days = Math.round((dayMs(sd) - dayMs(today)) / 86400000);
+      const when = phase === 'now' ? '<span class="tag now">Now</span>'
+        : phase === 'future' ? `<span class="soon">${days === 1 ? 'tomorrow' : `in ${days} days`}</span>` : '';
+      const range = sd.slice(0, 4) === ed.slice(0, 4)
+        ? `${C.fmtShort(s)} – ${C.fmtShort(e)} ${ed.slice(0, 4)}` : `${C.fmtShort(s)} ${sd.slice(0, 4)} – ${C.fmtShort(e)} ${ed.slice(0, 4)}`;
+      const items = (t.items || []).length;
+      html += `<a class="trip-row ${t.id === selected ? 'selected' : ''} ${phase}" href="#/trip/${encodeURIComponent(t.id)}">
+        <div class="tr-top"><span class="t">${esc(t.title || 'Untitled trip')}</span>
+          <span class="tag st st-${esc(t.status || 'Planned')}">${esc(t.status || 'Planned')}</span></div>
+        <div class="s">${esc(range)} · ${n} night${n === 1 ? '' : 's'}${items ? ` · ${items} item${items === 1 ? '' : 's'}` : ''}</div>
+        ${t.destination || when ? `<div class="s2">${t.destination ? `<span class="dest">${esc(t.destination)}</span>` : ''}${when}</div>` : ''}
       </a>`;
     }
   }
