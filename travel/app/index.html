@@ -18,8 +18,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<link rel="stylesheet" href="style.css?v=7">
-<script type="module" src="app.js?v=7"></script>
+<link rel="stylesheet" href="style.css?v=8">
+<script type="module" src="app.js?v=8"></script>
 </head>
 <body>
 <header class="topbar">
@@ -61,29 +61,51 @@
 </main>
 
 <!-- Trip editor -->
-<dialog id="tripDialog">
-  <form method="dialog" id="tripForm" class="editor">
-    <h2 id="tripDialogTitle">Trip</h2>
-    <label>Name <input name="title" required></label>
-    <label>Destination <input name="destination"></label>
-    <div class="row">
-      <label>Start <input type="datetime-local" name="startDate" required></label>
-      <label>End <input type="datetime-local" name="endDate" required></label>
+<dialog id="tripDialog" class="medium">
+  <form method="dialog" id="tripForm" class="editor sectioned">
+    <header class="ed-head">
+      <h2 id="tripDialogTitle">Trip</h2>
+      <button type="button" class="ghost ed-close" data-cancel aria-label="Close">✕</button>
+    </header>
+    <div class="ed-body">
+      <fieldset>
+        <legend>Trip</legend>
+        <label>Name <input name="title" required placeholder="e.g. Antarctica &amp; Transatlantic Cruise"></label>
+        <div class="row">
+          <label class="grow">Destination <input name="destination"></label>
+          <label>Status <select name="status"></select></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Dates</legend>
+        <div class="row">
+          <label>Start <input type="datetime-local" name="startDate" required></label>
+          <label>End <input type="datetime-local" name="endDate" required></label>
+        </div>
+        <p class="muted small" id="tripNights"></p>
+      </fieldset>
+      <fieldset>
+        <legend>Budget</legend>
+        <div class="row">
+          <label>Planned budget <input name="plannedBudgetAmount" inputmode="decimal" placeholder="0.00"></label>
+          <label class="narrow">Currency <input name="plannedBudgetCurrencyCode" list="currencies" maxlength="3"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Notes</legend>
+        <label>Summary <textarea name="summary" rows="2" placeholder="Shown at the top of the trip"></textarea></label>
+        <label>Notes <textarea name="notes" rows="3"></textarea></label>
+      </fieldset>
     </div>
-    <div class="row">
-      <label>Status <select name="status"></select></label>
-      <label>Budget <input name="plannedBudgetAmount" inputmode="decimal"></label>
-      <label class="narrow">Currency <input name="plannedBudgetCurrencyCode" list="currencies" maxlength="3"></label>
-    </div>
-    <label>Summary <textarea name="summary" rows="2"></textarea></label>
-    <label>Notes <textarea name="notes" rows="3"></textarea></label>
-    <p class="error" data-error hidden></p>
-    <div class="actions">
-      <button class="danger" type="button" data-delete>Delete trip</button>
-      <span class="spacer"></span>
-      <button type="button" data-cancel>Cancel</button>
-      <button class="primary" type="submit">Save</button>
-    </div>
+    <footer class="ed-foot">
+      <p class="error" data-error hidden></p>
+      <div class="actions">
+        <button class="danger" type="button" data-delete>Delete trip</button>
+        <span class="spacer"></span>
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </footer>
   </form>
 </dialog>
 

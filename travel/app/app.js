@@ -640,10 +640,24 @@ function openTrip(id) {
   form.notes.value = t?.notes || '';
   form.querySelector('[data-delete]').hidden = !t;
   showError(form, '');
+  updateTripNights();
   tripEdit = { id, initial: formValues(form) };
   $('tripDialog').showModal();
   form.title.focus();
 }
+
+/** "8 nights · Wed 20 Jan – Thu 28 Jan 2027" under the dates. */
+function updateTripNights() {
+  const f = $('tripForm');
+  const a = f.startDate.value, b = f.endDate.value;
+  const el = $('tripNights');
+  if (!a || !b) { el.textContent = ''; return; }
+  if (b < a) { el.textContent = 'The end is before the start.'; return; }
+  const n = C.nights(a, b);
+  el.textContent = `${n} night${n === 1 ? '' : 's'} · ${C.fmtDate(a)} – ${C.fmtDate(b)}`;
+}
+$('tripForm').startDate.addEventListener('input', updateTripNights);
+$('tripForm').endDate.addEventListener('input', updateTripNights);
 
 function defaultTripStart() {
   const now = C.nowWall();
