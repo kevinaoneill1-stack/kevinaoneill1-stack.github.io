@@ -9,10 +9,12 @@ import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut,
 } from 'firebase/auth';
 import {
-  getFirestore, collection, query, where, onSnapshot, doc, runTransaction, deleteDoc,
+  getFirestore, collection, query, where, onSnapshot, doc, runTransaction, deleteDoc, setDoc,
   serverTimestamp, arrayUnion,
 } from 'firebase/firestore';
 import * as C from './core.js';
+import { summaryHtml, expandedHtml } from './views.js';
+import { renderTripMap } from './map.js';
 
 // The app's own web configuration (lib/firebase_options.dart). These values
 // identify the project; access to data is protected by sign-in and the
@@ -36,6 +38,8 @@ const state = {
   user: null,
   trips: new Map(),       // id -> parsed trip JSON
   providers: [],          // [{id, name, type}]
+  destinations: [],       // saved Destinations (for the map)
+  follow: null,           // Family & Friends link {code, enabled, title}
   loaded: false,
   search: '',
   zone: loadZone(),
@@ -83,6 +87,8 @@ onAuthStateChanged(auth, user => {
   state.user = user;
   state.trips.clear();
   state.providers = [];
+  state.destinations = [];
+  state.follow = null;
   state.loaded = false;
   if (!user) {
     $('who').textContent = '';
@@ -169,6 +175,16 @@ function startListening(uid) {
       .map(p => ({ id: (p.id || '').toUpperCase(), name: p.name || '', type: p.type || '' }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, () => { /* providers are optional */ }));
+
+  state.unsub.push(onSnapshot(collection(db, 'users', uid, 'destinations'), snap => {
+    state.destinations = snap.docs.map(d => C.parseRecord(d.data())).filter(Boolean);
+  }, () => { /* destinations are optional */ }));
+
+  state.unsub.push(onSnapshot(followLinkRef(uid), snap => {
+    const m = snap.data() || {};
+    state.follow = { code: (m.code || '').trim() || null, enabled: m.enabled === true, title: m.title || '' };
+    if (currentTab() === 'sharing') renderDetail();
+  }, () => { state.follow = { code: null, enabled: false, title: '' }; }));
 }
 
 function stopListening() {
@@ -216,6 +232,13 @@ function friendly(err) {
 function currentTripId() {
   const m = /^#\/trip\/([^/]+)/.exec(location.hash);
   return m ? decodeURIComponent(m[1]) : null;
+}
+
+const TABS = [['itinerary', 'Itinerary'], ['summary', 'Summary'], ['expanded', 'Expanded'], ['map', 'Map'], ['sharing', 'Family & Friends']];
+
+function currentTab() {
+  const m = /^#\/trip\/[^/]+\/(\w+)/.exec(location.hash);
+  return m && TABS.some(t => t[0] === m[1]) ? m[1] : 'itinerary';
 }
 window.addEventListener('hashchange', () => render());
 
@@ -302,6 +325,32 @@ function renderDetail() {
       <button data-act="edit-trip">Edit trip</button>
     </div>`;
 
+  const tab = currentTab();
+  const enc = encodeURIComponent(t.id);
+  html += `<nav class="tabs">${TABS.map(([k, label]) =>
+    `<a href="#/trip/${enc}/${k}" class="${k === tab ? 'on' : ''}">${label}</a>`).join('')}</nav>`;
+
+  if (tab === 'summary') { pane.innerHTML = html + summaryHtml(t, state.zone); delete pane.dataset.map; return; }
+  if (tab === 'expanded') { pane.innerHTML = html + expandedHtml(t, state.zone); delete pane.dataset.map; return; }
+  if (tab === 'sharing') { pane.innerHTML = html + sharingHtml(t); delete pane.dataset.map; return; }
+  if (tab === 'map') {
+    // Redraw only when the trip changed, so the map does not jump while you look at it.
+    const key = `${t.id}|${t.updatedAt}|${(t.items || []).length}|${state.zone}|${state.destinations.length}`;
+    if (pane.dataset.map === key && $('tripMap')) return;
+    pane.dataset.map = key;
+    pane.innerHTML = html + `<div id="tripMap" class="trip-map"></div>
+      <div class="legend"><span><i style="background:#ff2d55"></i>Flights</span><span><i style="background:#32ade6"></i>Hotels</span>
+        <span><i class="multi"></i>Cruises (each its own colour)</span><span><i style="background:#ff9f0a"></i>Transport</span>
+        <span class="muted">Dashed = still to come · click a place for its dates</span></div>
+      <p class="muted small" id="mapNote"></p>`;
+    renderTripMap($('tripMap'), t, state.zone, state.destinations).then(missing => {
+      const note = $('mapNote');
+      if (note && missing.length) note.textContent = `Not found on the map: ${missing.join(', ')}. Add them as Destinations in the app (with a location) to place them.`;
+    });
+    return;
+  }
+  delete pane.dataset.map;
+
   html += `<h2 class="section">Itinerary <span class="badge">${(t.items || []).length} item${(t.items || []).length === 1 ? '' : 's'}</span></h2>`;
   const items = C.sortedItems(t);
   if (!items.length) html += '<p class="muted">No itinerary items yet.</p>';
@@ -350,6 +399,127 @@ function readOnlySections(t) {
   return `<h2 class="section">More in this trip <span class="badge">view only – change these in the app</span></h2><div class="ro">${parts.join('')}</div>`;
 }
 
+// ------------------------------------------------------------------ Family & Friends
+
+const FOLLOW_SITE = 'https://mytravelapp-follow.web.app/';
+
+function followLinkRef(uid) {
+  return doc(db, 'users', uid, 'follow', 'link');
+}
+
+function newFollowCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  return [...crypto.getRandomValues(new Uint8Array(24))].map(b => chars[b % chars.length]).join('');
+}
+
+const isShared = (t, i) => (typeof i.followShared === 'boolean' ? i.followShared : t.followNewItems !== false);
+
+function sharingHtml(t) {
+  const shared = t.followShared === true;
+  const items = C.sortedItems(t);
+  const f = state.follow;
+  const link = f?.code ? `${FOLLOW_SITE}?k=${f.code}` : '';
+  let html = `<p class="muted">Family &amp; friends follow your trips on the Follow website, read only. They see only the trips and
+    items ticked here. Costs, confirmation numbers, documents and notes are never shared.</p>
+  <div class="card share-card">
+    <label class="check"><input type="checkbox" data-share="trip" ${shared ? 'checked' : ''}> Share this trip with family &amp; friends</label>
+    <label class="check ${shared ? '' : 'dim'}"><input type="checkbox" data-share="new" ${t.followNewItems !== false ? 'checked' : ''} ${shared ? '' : 'disabled'}>
+      Share new items automatically <span class="muted small">(items added later are shared unless you untick them)</span></label>
+  </div>`;
+  if (shared) {
+    const n = items.filter(i => isShared(t, i)).length;
+    html += `<h2 class="section">Itinerary items <span class="badge">${n} of ${items.length} shared</span>
+      <span class="spacer"></span><button class="ghost" data-act="share-all">All</button><button class="ghost" data-act="share-none">None</button></h2>`;
+    html += items.length ? `<div class="share-items">${items.map(i => {
+      const w = wall(i.startDate);
+      return `<label class="check share-item"><input type="checkbox" data-share-item="${esc(i.id)}" ${isShared(t, i) ? 'checked' : ''}>
+        <span>${C.categoryIcon(i.category)} <strong>${esc(i.title || i.category)}</strong>
+        <span class="muted small">${esc(C.fmtShort(w))} ${esc(C.fmtTime(w))} · ${esc(i.category)}</span></span></label>`;
+    }).join('')}</div>` : '<p class="muted">No itinerary items yet.</p>';
+  }
+  html += `<h2 class="section">Website link</h2><div class="card share-card">`;
+  if (!f) {
+    html += '<p class="muted">Loading…</p>';
+  } else if (!f.enabled || !f.code) {
+    html += `<p>The link is <strong>off</strong>: nobody can see your trips.</p>
+      <div class="toolbar"><button class="primary" data-act="link-on">Switch the link on</button></div>`;
+  } else {
+    html += `<p>The link is <strong>on</strong>. Anyone with it can follow your shared trips.</p>
+      <p class="link-box"><a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a></p>
+      <div class="toolbar">
+        <button data-act="link-copy">Copy link</button>
+        <button data-act="link-title">Website title${f.title ? `: ${esc(f.title)}` : ''}</button>
+        <button data-act="link-new" class="danger">Make a new link</button>
+        <button data-act="link-off">Switch off</button>
+      </div>`;
+  }
+  html += `<p class="muted small">The Follow website is updated by the Travel app (personal edition) within seconds while it is
+    open on any of your devices – changes made here appear there the next time the app runs.</p></div>`;
+  return html;
+}
+
+async function setItemsShared(tripId, value) {
+  await writeTrip(tripId, current => {
+    if (!current) throw new Error('This trip has been deleted.');
+    const t = structuredClone(current);
+    for (const i of t.items || []) i.followShared = value;
+    t.updatedAt = C.fromWall(C.nowWall(), state.zone);
+    return t;
+  });
+}
+
+async function shareChange(input) {
+  const tripId = currentTripId();
+  try {
+    await writeTrip(tripId, current => {
+      if (!current) throw new Error('This trip has been deleted.');
+      const t = structuredClone(current);
+      if (input.dataset.share === 'trip') t.followShared = input.checked;
+      if (input.dataset.share === 'new') t.followNewItems = input.checked;
+      if (input.dataset.shareItem) {
+        const it = (t.items || []).find(i => i.id === input.dataset.shareItem);
+        if (it) it.followShared = input.checked;
+      }
+      t.updatedAt = C.fromWall(C.nowWall(), state.zone);
+      return t;
+    });
+  } catch (err) {
+    toast(friendly(err), 6000);
+    render();
+  }
+}
+
+async function linkAction(act) {
+  const uid = state.user.uid;
+  const f = state.follow || { code: null, enabled: false, title: '' };
+  try {
+    if (act === 'link-on') {
+      await setDoc(followLinkRef(uid), { code: f.code || newFollowCode(), enabled: true, title: f.title || '' });
+      toast('Link switched on. It goes live when the Travel app next runs.', 6000);
+    } else if (act === 'link-off') {
+      await setDoc(followLinkRef(uid), { code: f.code, enabled: false, title: f.title || '' });
+      if (f.code) await deleteDoc(doc(db, 'follow', f.code));
+      toast('Link switched off. Nobody can see your trips.');
+    } else if (act === 'link-new') {
+      if (!confirm('Anyone using the current link will no longer see your trips. Make a new link?')) return;
+      const old = f.code;
+      await setDoc(followLinkRef(uid), { code: newFollowCode(), enabled: true, title: f.title || '' });
+      if (old) await deleteDoc(doc(db, 'follow', old));
+      toast('New link made. It goes live when the Travel app next runs.', 6000);
+    } else if (act === 'link-copy') {
+      await navigator.clipboard.writeText(`${FOLLOW_SITE}?k=${f.code}`);
+      toast('Link copied');
+    } else if (act === 'link-title') {
+      const title = prompt('Title shown at the top of the Follow website', f.title || '');
+      if (title === null) return;
+      await setDoc(followLinkRef(uid), { code: f.code, enabled: f.enabled, title: title.trim() });
+      toast('Title saved');
+    }
+  } catch (err) {
+    toast(friendly(err), 6000);
+  }
+}
+
 function money(amount, code) {
   const n = Number(amount) || 0;
   try { return new Intl.NumberFormat('en-IE', { style: 'currency', currency: code || 'EUR' }).format(n); } catch { return `${n.toFixed(2)} ${code || ''}`; }
@@ -359,9 +529,17 @@ $('detailPane').addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const id = currentTripId();
-  if (b.dataset.act === 'edit-trip') openTrip(id);
-  if (b.dataset.act === 'add-item') openItem(id, null);
-  if (b.dataset.act === 'edit-item') openItem(id, b.dataset.id);
+  const act = b.dataset.act;
+  if (act === 'edit-trip') openTrip(id);
+  if (act === 'add-item') openItem(id, null);
+  if (act === 'edit-item') openItem(id, b.dataset.id);
+  if (act === 'share-all' || act === 'share-none') setItemsShared(id, act === 'share-all').catch(err => toast(friendly(err), 6000));
+  if (act.startsWith('link-')) linkAction(act);
+});
+
+$('detailPane').addEventListener('change', e => {
+  const input = e.target.closest('[data-share], [data-share-item]');
+  if (input) shareChange(input);
 });
 
 $('search').addEventListener('input', e => { state.search = e.target.value.trim(); renderList(); });
@@ -526,16 +704,11 @@ function openItem(tripId, itemId) {
   form.notes.value = it?.notes || '';
   form.querySelector('[data-delete]').hidden = !it;
 
-  const cruise = form.querySelector('[data-cruise]');
-  const stops = it ? C.cruiseStops(it, state.zone) : [];
-  cruise.hidden = !stops.length;
-  cruise.innerHTML = stops.length ? `<strong>Cruise ports</strong> <span class="muted">(change these in the app)</span>
-    <table>${stops.map(s => `<tr><td>${esc(s.placeName)}</td><td class="muted">${esc(C.fmtShort(s.arrival))}${s.arrivalAllDay ? '' : ' ' + esc(C.fmtTime(s.arrival))}${
-      C.wallDay(s.departure) !== C.wallDay(s.arrival) ? ' – ' + esc(C.fmtShort(s.departure)) : ''}${s.departureAllDay ? '' : '–' + esc(C.fmtTime(s.departure))}</td></tr>`).join('')}</table>` : '';
+  buildCruiseEditor(t, it);
 
   updateItemFields();
   showError(form, '');
-  itemEdit = { tripId, itemId: it?.id || null, initial: formValues(form) };
+  itemEdit = { tripId, itemId: it?.id || null, initial: formValues(form), stops: JSON.stringify(readStops()) };
   $('itemDialog').showModal();
   form.title.focus();
 }
@@ -545,7 +718,96 @@ function updateItemFields() {
   const route = C.ROUTE_CATEGORIES.has(form.category.value);
   form.querySelector('.route').hidden = !route;
   form.querySelector('.place').hidden = route && !form.location.value;
+  form.querySelector('[data-cruise]').hidden = form.category.value !== 'Cruise';
 }
+
+// Cruise stops -----------------------------------------------------------
+
+function stopRowHtml(s) {
+  const sea = C.isAtSea(s.placeName);
+  const day = w => C.wallDay(w || ''), time = w => C.fmtTime(w || '');
+  return `<div class="stop ${sea ? 'sea' : ''}" data-id="${esc(s.id || '')}">
+    <input class="s-place" value="${esc(s.placeName)}" list="stopNames" placeholder="Port" aria-label="Port">
+    <div class="s-when"><span class="muted small">Arrive</span>
+      <input type="date" class="s-ad" value="${esc(day(s.arrival))}" aria-label="Arrival date">
+      <input type="time" class="s-at" value="${esc(time(s.arrival))}" ${s.arrivalAllDay ? 'disabled' : ''} aria-label="Arrival time">
+      <label class="check small"><input type="checkbox" class="s-aall" ${s.arrivalAllDay ? 'checked' : ''}> All day</label></div>
+    <div class="s-when"><span class="muted small">Depart</span>
+      <input type="date" class="s-dd" value="${esc(day(s.departure))}" aria-label="Departure date">
+      <input type="time" class="s-dt" value="${esc(time(s.departure))}" ${s.departureAllDay ? 'disabled' : ''} aria-label="Departure time">
+      <label class="check small"><input type="checkbox" class="s-dall" ${s.departureAllDay ? 'checked' : ''}> All day</label></div>
+    <button type="button" class="ghost s-remove" data-stop-remove title="Remove this stop">✕</button>
+  </div>`;
+}
+
+function buildCruiseEditor(trip, item) {
+  const box = $('itemForm').querySelector('[data-cruise]');
+  const stops = item ? C.cruiseStops(item, state.zone) : [];
+  const activities = item && item.category === 'Cruise' ? C.cruiseActivities(item, trip) : [];
+  box.innerHTML = `<div class="stops-head"><strong>Cruise stops</strong><span class="spacer"></span>
+      <button type="button" data-stop-add="port">Add port</button>
+      <button type="button" data-stop-add="sea">Add sea day</button></div>
+    <div id="stopRows">${stops.map(stopRowHtml).join('')}</div>
+    <p class="muted small" id="noStops" ${stops.length ? 'hidden' : ''}>No ports yet. Times are local times at each port.</p>
+    ${activities.length ? `<div class="activities"><strong>Cruise activities</strong>
+      ${activities.map(a => {
+        const w = wall(a.startDate);
+        return `<button type="button" class="ghost act" data-open-item="${esc(a.id)}">${C.categoryIcon(a.category)} ${esc(a.title || a.category)}
+          <span class="muted small">${esc(C.fmtShort(w))} ${esc(C.fmtTime(w))}</span></button>`;
+      }).join('')}</div>` : ''}`;
+}
+
+/** The stops as shown in the editor (rows without a port name are ignored). */
+function readStops() {
+  return [...document.querySelectorAll('#stopRows .stop')].map(row => {
+    const q = c => row.querySelector(c);
+    const aAll = q('.s-aall').checked, dAll = q('.s-dall').checked;
+    const ad = q('.s-ad').value, dd = q('.s-dd').value || ad;
+    return {
+      id: row.dataset.id || '',
+      placeName: q('.s-place').value.trim(),
+      arrival: ad ? `${ad}T${aAll ? '00:00' : (q('.s-at').value || '00:00')}:00` : '',
+      departure: dd ? `${dd}T${dAll ? '00:00' : (q('.s-dt').value || '00:00')}:00` : '',
+      arrivalAllDay: aAll,
+      departureAllDay: dAll,
+    };
+  }).filter(s => s.placeName);
+}
+
+$('itemForm').querySelector('[data-cruise]').addEventListener('click', e => {
+  const add = e.target.closest('[data-stop-add]');
+  const remove = e.target.closest('[data-stop-remove]');
+  const open = e.target.closest('[data-open-item]');
+  if (add) {
+    const rows = document.querySelectorAll('#stopRows .stop');
+    const last = rows.length ? rows[rows.length - 1] : null;
+    // The day after the last stop, or the cruise's first day.
+    const base = last?.querySelector('.s-dd').value || last?.querySelector('.s-ad').value || $('itemForm').startDate.value.slice(0, 10);
+    const day = base ? (rows.length ? addDays(`${base}T00:00:00`, 1).slice(0, 10) : base) : '';
+    const sea = add.dataset.stopAdd === 'sea';
+    $('stopRows').insertAdjacentHTML('beforeend', stopRowHtml({
+      placeName: sea ? 'At Sea' : '', arrival: day ? `${day}T08:00:00` : '', departure: day ? `${day}T17:00:00` : '',
+      arrivalAllDay: sea, departureAllDay: sea,
+    }));
+    $('noStops').hidden = true;
+    if (!sea) $('stopRows').lastElementChild.querySelector('.s-place').focus();
+  }
+  if (remove) {
+    remove.closest('.stop').remove();
+    $('noStops').hidden = !!document.querySelector('#stopRows .stop');
+  }
+  if (open) {
+    const { tripId } = itemEdit;
+    $('itemDialog').close();
+    openItem(tripId, open.dataset.openItem);
+  }
+});
+
+$('itemForm').querySelector('[data-cruise]').addEventListener('change', e => {
+  const box = e.target.closest('.s-when');
+  if (box && e.target.matches('.s-aall, .s-dall')) box.querySelector('input[type=time]').disabled = e.target.checked;
+  if (e.target.matches('.s-place')) e.target.closest('.stop').classList.toggle('sea', C.isAtSea(e.target.value));
+});
 $('itemForm').category.addEventListener('change', updateItemFields);
 
 function defaultItemStart(t) {
@@ -567,11 +829,14 @@ $('itemForm').addEventListener('submit', async e => {
   const form = e.currentTarget;
   const values = formValues(form);
   const fields = itemEdit.itemId ? changedFields(itemEdit.initial, values) : values;
+  const stops = values.category === 'Cruise' ? readStops() : null;
+  const stopsChanged = stops !== null && JSON.stringify(stops) !== itemEdit.stops;
+  if (stops && stops.some(s => !s.arrival)) { showError(form, 'Every cruise stop needs an arrival date.'); return; }
   const btn = form.querySelector('button[type=submit]');
   btn.disabled = true;
   showError(form, '');
   try {
-    if (Object.keys(fields).length) {
+    if (Object.keys(fields).length || stopsChanged) {
       // Keep times consistent even if only one of them was changed.
       if (fields.startDate || fields.endDate) { fields.startDate = values.startDate; fields.endDate = values.endDate; }
       await writeTrip(itemEdit.tripId, current => {
@@ -579,7 +844,8 @@ $('itemForm').addEventListener('submit', async e => {
         if (itemEdit.itemId && !(current.items || []).some(i => i.id === itemEdit.itemId)) {
           throw new Error('This item has been deleted in the app.');
         }
-        return C.upsertItem(current, itemEdit.itemId, fields, state.zone, C.nowWall(), state.providers).trip;
+        const r = C.upsertItem(current, itemEdit.itemId, fields, state.zone, C.nowWall(), state.providers);
+        return stopsChanged ? C.setCruiseStops(r.trip, r.itemId, stops, state.zone) : r.trip;
       });
       toast(itemEdit.itemId ? 'Item saved' : 'Item added');
     }

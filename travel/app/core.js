@@ -132,13 +132,20 @@ export function cruiseStops(item, zone = DEFAULT_ZONE) {
   const text = (item.otherCostNotes || '').trim();
   if (!text.startsWith('[')) return [];
   try {
-    return JSON.parse(text).map(s => ({
-      placeName: s.placeName || '',
-      arrival: toWall(s.arrivalDate, zone),
-      departure: toWall(s.departureDate ?? s.arrivalDate, zone),
-      arrivalAllDay: !!s.arrivalAllDay,
-      departureAllDay: !!s.departureAllDay,
-    }));
+    return JSON.parse(text).map(s => {
+      const arrival = toWall(s.arrivalDate, zone);
+      let departure = toWall(s.departureDate ?? s.arrivalDate, zone);
+      // As in the app: an All Day departure never comes before arrival.
+      if (s.departureAllDay && wallDay(departure) < wallDay(arrival)) departure = arrival;
+      return {
+        id: s.id || '',
+        placeName: s.placeName || '',
+        arrival,
+        departure,
+        arrivalAllDay: !!s.arrivalAllDay,
+        departureAllDay: !!s.departureAllDay,
+      };
+    }).sort((a, b) => a.arrival.localeCompare(b.arrival) || normalizedKey(a.placeName).localeCompare(normalizedKey(b.placeName)));
   } catch { return []; }
 }
 
@@ -260,4 +267,206 @@ export function sortedTrips(trips) {
     (Date.parse(a.startDate) - Date.parse(b.startDate)) ||
     (Date.parse(a.endDate) - Date.parse(b.endDate)) ||
     (a.title || '').toLowerCase().localeCompare((b.title || '').toLowerCase()));
+}
+
+// ------------------------------------------------------------------ names
+
+const ACCENTS = { à: 'a', á: 'a', â: 'a', ã: 'a', ä: 'a', å: 'a', ç: 'c', è: 'e', é: 'e', ê: 'e', ë: 'e', ì: 'i',
+  í: 'i', î: 'i', ï: 'i', ñ: 'n', ò: 'o', ó: 'o', ô: 'o', õ: 'o', ö: 'o', ø: 'o', ù: 'u', ú: 'u', û: 'u', ü: 'u',
+  ý: 'y', ÿ: 'y', ß: 'ss' };
+
+/** The app's normalizedKey: lower case, accents removed, single spaces. */
+export function normalizedKey(raw) {
+  return [...String(raw || '').trim().toLowerCase()].map(ch => ACCENTS[ch] ?? ch).join('').replace(/\s+/g, ' ');
+}
+
+export const isAtSea = name => ['at sea', 'at-sea', 'sea day'].includes(normalizedKey(name));
+
+/** The app's TravelStore.matchDestination: name, display name or city; an airport-style code; then the city part. */
+export function matchDestination(place, destinations) {
+  const target = normalizedKey(place);
+  if (!target) return null;
+  const display = d => [d.name, d.region, d.country].map(x => (x || '').trim()).filter(Boolean).join(', ');
+  for (const d of destinations) if ([d.name, display(d), d.city].map(normalizedKey).includes(target)) return d;
+  const code = String(place).trim().toUpperCase();
+  if (code.length >= 3 && code.length <= 4 && !code.includes(' ')) {
+    for (const d of destinations) if ((d.code || '').trim().toUpperCase() === code) return d;
+  }
+  const city = normalizedKey(String(place).split(',')[0]);
+  if (!city || city === target) return null;
+  for (const d of destinations) if ([d.name, d.city].map(normalizedKey).includes(city)) return d;
+  return null;
+}
+
+// ------------------------------------------------------------------ summaries
+
+const ms = v => Date.parse(v) || 0;
+
+/** The app's itineraryOrder: start time, then title. */
+export const itineraryOrder = (a, b) =>
+  (ms(a.startDate) - ms(b.startDate)) || (a.title || '').toLowerCase().localeCompare((b.title || '').toLowerCase());
+
+const NUMBERED = /^(\d+)([A-Za-z]?)(?:[.):\-]|\s)*/;
+
+/** "12a. Dinner" -> {n: 12, suffix: 'a', title: 'Dinner'} (the app's SummaryEntry). */
+export function parseNumberedTitle(title) {
+  const t = String(title || '').trim();
+  const m = NUMBERED.exec(t);
+  if (!m || !m[0]) return { n: null, suffix: '', title: t };
+  const rest = t.slice(m[0].length).trim();
+  return { n: +m[1], suffix: m[2] || '', title: rest || t };
+}
+
+/** Items in the app's Trip Summary order: by day, then the number at the start of the title, then time. */
+export function summaryOrder(trip, zone = DEFAULT_ZONE) {
+  const day = i => wallDay(toWall(i.startDate, zone));
+  return [...(trip.items || [])].sort((a, b) => {
+    const d = day(a).localeCompare(day(b));
+    if (d) return d;
+    const pa = parseNumberedTitle(a.title), pb = parseNumberedTitle(b.title);
+    if (pa.n !== null && pb.n !== null) {
+      if (pa.n !== pb.n) return pa.n - pb.n;
+      if (pa.suffix !== pb.suffix) return pa.suffix.localeCompare(pb.suffix);
+    } else if (pa.n !== null) return -1;
+    else if (pb.n !== null) return 1;
+    return itineraryOrder(a, b);
+  });
+}
+
+const CRUISE_ACTIVITY_TYPES = new Set(['Excursion', 'Activity', 'Restaurant', 'Bar', 'Appointment', 'Other']);
+
+/** The app's cruiseActivities: activity-type items starting during the cruise. */
+export function cruiseActivities(cruise, trip) {
+  const start = ms(cruise.startDate);
+  const end = Math.max(start, ms(cruise.endDate));
+  return [...(trip.items || [])].sort(itineraryOrder).filter(i =>
+    i.id !== cruise.id && CRUISE_ACTIVITY_TYPES.has(i.category) && ms(i.startDate) >= start && ms(i.startDate) <= end);
+}
+
+/** Hotel stays and cruises are priced per night. */
+export const isNightlyStay = i => i.category === 'Hotel' || i.category === 'Cruise';
+
+export function itemNights(i, zone = DEFAULT_ZONE) {
+  return nights(toWall(i.startDate, zone), toWall(i.endDate, zone));
+}
+
+/** Average cost per night of one hotel stay or cruise, or null. */
+export function costPerNight(i, zone = DEFAULT_ZONE) {
+  const cost = Number(i.costAmount) || 0;
+  const n = itemNights(i, zone);
+  if (!isNightlyStay(i) || cost <= 0 || n <= 0) return null;
+  return cost / n;
+}
+
+const currency = c => String(c || 'EUR').toUpperCase();
+
+/** Costed hotel and cruise nights: {currency: cost per night}. */
+export function stayAveragePerNight(items, zone = DEFAULT_ZONE) {
+  const cost = {}, n = {};
+  for (const i of items) {
+    if (costPerNight(i, zone) === null) continue;
+    const c = currency(i.currencyCode);
+    cost[c] = (cost[c] || 0) + Number(i.costAmount);
+    n[c] = (n[c] || 0) + itemNights(i, zone);
+  }
+  return Object.fromEntries(Object.keys(cost).map(c => [c, cost[c] / n[c]]));
+}
+
+/** All itinerary and other costs of the trip ÷ its nights: {currency: per night}. */
+export function tripAveragePerNight(trip, zone = DEFAULT_ZONE) {
+  const n = nights(toWall(trip.startDate, zone), toWall(trip.endDate, zone));
+  if (n <= 0) return {};
+  const totals = {};
+  for (const i of trip.items || []) {
+    const v = Number(i.costAmount) || 0;
+    if (v > 0) totals[currency(i.currencyCode)] = (totals[currency(i.currencyCode)] || 0) + v;
+  }
+  for (const c of trip.otherCosts || []) {
+    const v = Number(c.amount) || 0;
+    if (v > 0) totals[currency(c.currencyCode)] = (totals[currency(c.currencyCode)] || 0) + v;
+  }
+  return Object.fromEntries(Object.keys(totals).map(c => [c, totals[c] / n]));
+}
+
+/**
+ * The app's Expanded Trip Summary: no taxis, transfers or Other items; each
+ * cruise followed by its ports, sea days and cruise activities.
+ * Rows: {date (wall), time, type, title, item?, sub, confirmed?}.
+ */
+export function expandedRows(trip, zone = DEFAULT_ZONE) {
+  const hidden = new Set(['Taxi', 'Transfer', 'Other']);
+  const cruises = (trip.items || []).filter(i => i.category === 'Cruise');
+  const activityIds = new Set(cruises.flatMap(c => cruiseActivities(c, trip).map(a => a.id)));
+  const rows = [];
+  for (const item of summaryOrder(trip, zone)) {
+    if (hidden.has(item.category) || activityIds.has(item.id)) continue;
+    const w = toWall(item.startDate, zone);
+    rows.push({ date: w, time: fmtTime(w), type: item.category, title: parseNumberedTitle(item.title).title || item.category,
+      item, sub: false, confirmed: !!item.isConfirmed });
+    if (item.category !== 'Cruise') continue;
+    const sub = [];
+    for (const s of cruiseStops(item, zone)) {
+      const sea = isAtSea(s.placeName);
+      const arrival = s.arrivalAllDay ? 'All Day' : fmtTime(s.arrival);
+      const departure = s.departureAllDay ? '' : ` – ${fmtTime(s.departure)}`;
+      sub.push({ date: s.arrival, time: sea ? '' : arrival + departure, type: sea ? 'At Sea' : 'Port',
+        title: sea ? 'At Sea' : s.placeName, sub: true });
+    }
+    for (const a of cruiseActivities(item, trip)) {
+      const aw = toWall(a.startDate, zone);
+      sub.push({ date: aw, time: fmtTime(aw), type: a.category, title: a.title || a.category, item: a, sub: true,
+        confirmed: !!a.isConfirmed });
+    }
+    sub.sort((a, b) => a.date.localeCompare(b.date));
+    rows.push(...sub);
+  }
+  return rows;
+}
+
+// ------------------------------------------------------------------ cruise stops (write)
+
+/** Wall time -> Swift reference-date seconds (how the app stores cruise stops). */
+export function toReferenceSeconds(wall, zone = DEFAULT_ZONE) {
+  return (Date.parse(fromWall(wall, zone)) - REFERENCE_MS) / 1000;
+}
+
+/** The stops as stored, with ids and notes, for editing. */
+export function rawCruiseStops(item) {
+  const text = (item?.otherCostNotes || '').trim();
+  if (!text.startsWith('[')) return [];
+  try { return JSON.parse(text).filter(s => s && typeof s === 'object'); } catch { return []; }
+}
+
+/**
+ * Returns a copy of `trip` with the cruise's stops replaced. `stops` are
+ * {id?, placeName, arrival, departure (wall), arrivalAllDay, departureAllDay}.
+ * Notes and unknown fields of existing stops are kept. Stored in the app's
+ * format (reference-date seconds) and order (arrival, then name).
+ */
+export function setCruiseStops(trip, itemId, stops, zone = DEFAULT_ZONE, now = nowWall()) {
+  const t = structuredClone(trip);
+  const item = (t.items || []).find(i => (i.id || '').toUpperCase() === String(itemId).toUpperCase());
+  if (!item) throw new Error('This cruise has been deleted.');
+  const before = new Map(rawCruiseStops(item).map(s => [String(s.id || '').toUpperCase(), s]));
+  const out = stops
+    .filter(s => str(s.placeName))
+    .map(s => {
+      const old = before.get(String(s.id || '').toUpperCase()) || {};
+      let departure = s.departure || s.arrival;
+      if (departure < s.arrival) departure = s.arrival; // never leave before arriving
+      return {
+        ...old,
+        id: old.id || s.id || newId(),
+        placeName: str(s.placeName),
+        arrivalDate: toReferenceSeconds(s.arrival, zone),
+        departureDate: toReferenceSeconds(departure, zone),
+        arrivalAllDay: !!s.arrivalAllDay,
+        departureAllDay: !!s.departureAllDay,
+        notes: old.notes || '',
+      };
+    })
+    .sort((a, b) => (a.arrivalDate - b.arrivalDate) || normalizedKey(a.placeName).localeCompare(normalizedKey(b.placeName)));
+  item.otherCostNotes = JSON.stringify(out);
+  t.updatedAt = fromWall(now, zone);
+  return t;
 }
