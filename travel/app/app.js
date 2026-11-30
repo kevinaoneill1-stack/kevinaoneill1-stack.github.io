@@ -359,20 +359,27 @@ function renderDetail() {
     const is = wall(it.startDate), ie = wall(it.endDate);
     const day = C.wallDay(is);
     if (day !== lastDay) { html += `<div class="day">${esc(C.fmtDay(is))}</div>`; lastDay = day; }
-    const route = C.ROUTE_CATEGORIES.has(it.category) && (it.departureLocation || it.arrivalLocation)
-      ? `${it.departureLocation || '?'} → ${it.arrivalLocation || '?'}` : it.location;
-    const until = C.wallDay(ie) !== day ? `until ${C.fmtShort(ie)} ${C.fmtTime(ie)}` : (ie !== is ? `until ${C.fmtTime(ie)}` : '');
+    const where = C.ROUTE_CATEGORIES.has(it.category) && (it.departureLocation || it.arrivalLocation)
+      ? `${esc(it.departureLocation || '?')} <span class="arrow">→</span> ${esc(it.arrivalLocation || '?')}` : esc(it.location || '');
+    // End: a time on the same day, else the day and time it ends.
+    const end = ie === is ? '' : C.wallDay(ie) !== day ? `${C.fmtShort(ie)} ${C.fmtTime(ie)}` : C.fmtTime(ie);
     const sub = t.subTrips?.find(st => st.id === it.subTripID);
-    const bits = [route, until, it.providerName, sub ? (sub.number ? `${sub.number} ${sub.title}` : sub.title) : ''].filter(Boolean);
-    const stops = it.category === 'Cruise' ? C.cruiseStops(it, state.zone).length : 0;
-    html += `<button class="item" data-act="edit-item" data-id="${esc(it.id)}">
-      <span class="time">${esc(C.fmtTime(is))}</span>
+    const stops = it.category === 'Cruise' ? C.cruiseStops(it, state.zone).filter(s => !C.isAtSea(s.placeName)).length : 0;
+    const extra = [it.providerName, stops ? `${stops} port${stops === 1 ? '' : 's'}` : ''].filter(Boolean).map(esc);
+    const subTrip = sub ? `<span class="tag">${esc(sub.number ? `${sub.number} ${sub.title}` : sub.title)}</span>` : '';
+    html += `<button class="item" data-cat="${esc(it.category)}" data-act="edit-item" data-id="${esc(it.id)}">
+      <span class="when"><span class="start">${esc(C.fmtTime(is))}</span>${end ? `<span class="end">to ${esc(end)}</span>` : ''}</span>
       <span class="icon" aria-hidden="true">${C.categoryIcon(it.category)}</span>
-      <span><span class="title">${esc(it.title || it.category)}</span>
-        <span class="sub"><br>${esc(bits.join(' · '))}${stops ? ` · ${stops} port${stops === 1 ? '' : 's'}` : ''}</span></span>
-      <span class="flags">${it.isConfirmed ? '<span class="flag-ok">Confirmed</span>' : '<span class="flag-no">Not confirmed</span>'}
-        ${it.confirmationNumber ? `<br><span class="muted">${esc(it.confirmationNumber)}</span>` : ''}
-        ${Number(it.costAmount) > 0 ? `<br><span class="muted">${esc(money(it.costAmount, it.currencyCode))}</span>` : ''}</span>
+      <span class="body">
+        <span class="title">${esc(it.title || it.category)}</span>
+        ${where ? `<span class="where">${where}</span>` : ''}
+        ${extra.length || subTrip ? `<span class="extra">${extra.join(' · ')}${subTrip}</span>` : ''}
+      </span>
+      <span class="flags">
+        <span class="state ${it.isConfirmed ? 'ok' : 'no'}">${it.isConfirmed ? 'Confirmed' : 'Not confirmed'}</span>
+        ${it.confirmationNumber ? `<span class="conf">${esc(it.confirmationNumber)}</span>` : ''}
+        ${Number(it.costAmount) > 0 ? `<span class="cost">${esc(money(it.costAmount, it.currencyCode))}</span>` : ''}
+      </span>
     </button>`;
   }
 
