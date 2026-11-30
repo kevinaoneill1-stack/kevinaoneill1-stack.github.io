@@ -88,6 +88,7 @@ onAuthStateChanged(auth, user => {
   state.trips.clear();
   state.providers = [];
   state.destinations = [];
+  state.destinationsLoaded = false;
   state.follow = null;
   state.loaded = false;
   if (!user) {
@@ -178,7 +179,9 @@ function startListening(uid) {
 
   state.unsub.push(onSnapshot(collection(db, 'users', uid, 'destinations'), snap => {
     state.destinations = snap.docs.map(d => C.parseRecord(d.data())).filter(Boolean);
-  }, () => { /* destinations are optional */ }));
+    state.destinationsLoaded = true;
+    if (currentTab() === 'map') renderDetail(); // place points from your Destinations first
+  }, () => { state.destinationsLoaded = true; /* destinations are optional */ }));
 
   state.unsub.push(onSnapshot(followLinkRef(uid), snap => {
     const m = snap.data() || {};
@@ -335,17 +338,26 @@ function renderDetail() {
   if (tab === 'sharing') { pane.innerHTML = html + sharingHtml(t); delete pane.dataset.map; return; }
   if (tab === 'map') {
     // Redraw only when the trip changed, so the map does not jump while you look at it.
-    const key = `${t.id}|${t.updatedAt}|${(t.items || []).length}|${state.zone}|${state.destinations.length}`;
+    const key = `${t.id}|${t.updatedAt}|${(t.items || []).length}|${state.zone}|${state.destinations.length}|${!!state.destinationsLoaded}`;
     if (pane.dataset.map === key && $('tripMap')) return;
+    // Wait for your saved Destinations, so places are not looked up by name first.
+    if (!state.destinationsLoaded) {
+      pane.innerHTML = html + '<p class="muted">Loading the map…</p>';
+      delete pane.dataset.map;
+      return;
+    }
     pane.dataset.map = key;
     pane.innerHTML = html + `<div id="tripMap" class="trip-map"></div>
-      <div class="legend"><span><i style="background:#ff2d55"></i>Flights</span><span><i style="background:#32ade6"></i>Hotels</span>
-        <span><i class="multi"></i>Cruises (each its own colour)</span><span><i style="background:#ff9f0a"></i>Transport</span>
-        <span class="muted">Dashed = still to come · click a place for its dates</span></div>
-      <p class="muted small" id="mapNote"></p>`;
-    renderTripMap($('tripMap'), t, state.zone, state.destinations).then(missing => {
+      <div class="map-missing" id="mapNote" hidden></div>
+      <h2 class="section">Places <span class="badge">click one to zoom in</span></h2>
+      <div id="mapPlaces"><p class="muted small">Finding places…</p></div>`;
+    renderTripMap($('tripMap'), t, state.zone, state.destinations, $('mapPlaces')).then(missing => {
       const note = $('mapNote');
-      if (note && missing.length) note.textContent = `Not found on the map: ${missing.join(', ')}. Add them as Destinations in the app (with a location) to place them.`;
+      if (note && missing.length) {
+        note.innerHTML = `<strong>Not on the map:</strong> ${missing.map(esc).join(', ')}.
+          <span class="muted">Add these as Destinations (with a location) in the app to place them.</span>`;
+        note.hidden = false;
+      }
     });
     return;
   }

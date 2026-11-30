@@ -8,7 +8,8 @@
 
 import * as C from './core.js';
 
-const CACHE_KEY = 'travel.geo.v1';
+const CACHE_KEY = 'travel.geo.v2'; // v2: smarter address lookups
+try { localStorage.removeItem('travel.geo.v1'); } catch { /* ignore */ }
 const cache = (() => { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || '{}'); } catch { return {}; } })();
 const saveCache = () => { try { localStorage.setItem(CACHE_KEY, JSON.stringify(cache)); } catch { /* ignore */ } };
 
@@ -18,13 +19,32 @@ const JOURNEYS = new Set(['Flight', 'Public Transport', 'Transfer', 'Taxi', 'Car
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-async function search(name) {
-  const url = `https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=${encodeURIComponent(name)}`;
+async function search(name, country) {
+  const url = `https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=${encodeURIComponent(name)}`;
   const r = await fetch(url);
   if (!r.ok) return null;
   const j = await r.json();
-  const g = j.results?.[0];
+  const results = j.results || [];
+  // With a country at the end of the address, only accept a place in it.
+  const want = C.normalizedKey(country || '');
+  const g = want ? results.find(x => [x.country, x.country_code].map(C.normalizedKey).includes(want) ||
+    C.normalizedKey(x.country || '').includes(want) || want.includes(C.normalizedKey(x.country || '-'))) : results[0];
   return g ? [Math.round(g.latitude * 1e4) / 1e4, Math.round(g.longitude * 1e4) / 1e4] : null;
+}
+
+/** Words that are not part of a town's name ("Madrid Airport (MAD)" -> "Madrid"). */
+const NOISE = /\(([^)]*)\)|\b(international\s+)?airport\b|\bcruise\s+(port|terminal)\b|\bport\b|\bterminal\b|\bharbou?r\b|\bdowntown\b|\bcity\s+centre\b|\bcity\s+center\b|\bautonomous\s+city\s+of\b|\bcity\s+of\b|\bco\.\s*/gi;
+const clean = s => s.replace(NOISE, ' ').replace(/\s+/g, ' ').trim();
+
+/** Names to try for an address, best first, and the country it names (if any). */
+function candidates(name) {
+  const parts = name.split(',').map(p => p.trim()).filter(Boolean);
+  const country = parts.length > 1 ? parts[parts.length - 1] : '';
+  const body = parts.length > 1 ? parts.slice(0, -1) : parts;
+  const out = [];
+  for (const p of body) for (const c of [p, clean(p)]) if (c && c.length > 1 && !out.includes(c)) out.push(c);
+  if (!body.length && name) out.push(name);
+  return { list: out, country };
 }
 
 /** [lat, lon] for a place name, or null. */
@@ -35,11 +55,16 @@ async function locate(place, destinations) {
   if (d && (Math.abs(+d.latitude) > 1e-4 || Math.abs(+d.longitude) > 1e-4)) return [+d.latitude, +d.longitude];
   const key = C.normalizedKey(name);
   if (key in cache) return cache[key];
+  const { list, country } = candidates(name);
   let found = null;
   try {
-    found = await search(name);
-    const first = name.split(',')[0].trim();
-    if (!found && first && first !== name) found = await search(first);
+    for (const c of list) {
+      // A saved Destination may match one part of the address.
+      const part = C.matchDestination(c, destinations);
+      if (part && (Math.abs(+part.latitude) > 1e-4 || Math.abs(+part.longitude) > 1e-4)) { found = [+part.latitude, +part.longitude]; break; }
+      found = await search(c, country);
+      if (found) break;
+    }
   } catch { return null; } // offline: try again next time
   cache[key] = found;
   saveCache();
@@ -77,13 +102,15 @@ function dayRange(a, b) {
 }
 
 let current = null; // the Leaflet map on screen
+let drawing = 0;     // a newer drawing replaces one still finding places
 
 /**
  * Draws `trip` into the element `el`. `destinations` are the saved
  * Destinations ({name, city, code, region, country, latitude, longitude}).
  * Returns the places that could not be found.
  */
-export async function renderTripMap(el, trip, zone, destinations) {
+export async function renderTripMap(el, trip, zone, destinations, listEl = null) {
+  const mine = ++drawing;
   if (current) { current.remove(); current = null; }
   if (!window.L) { el.innerHTML = '<p class="muted">The map could not load. Check the internet connection.</p>'; return []; }
   const L = window.L;
@@ -98,7 +125,7 @@ export async function renderTripMap(el, trip, zone, destinations) {
   const pin = (at, color, icon, place, from, to) => {
     if (!at) return;
     const k = at.join(',');
-    if (!pins.has(k)) pins.set(k, { at, color, icon, place, dates: [] });
+    if (!pins.has(k)) pins.set(k, { at, color, icon, place: String(place || '').trim(), dates: [], first: from });
     const label = dayRange(from, to);
     if (!pins.get(k).dates.includes(label)) pins.get(k).dates.push(label);
   };
@@ -142,6 +169,7 @@ export async function renderTripMap(el, trip, zone, destinations) {
     }
   }
 
+  if (mine !== drawing || !el.isConnected) return []; // replaced by a newer drawing
   const all = [...pins.values()].map(p => p.at);
   el.innerHTML = '';
   const width = el.clientWidth || 600;
@@ -155,17 +183,90 @@ export async function renderTripMap(el, trip, zone, destinations) {
     noWrap: true, maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   }).addTo(map);
   for (const l of lines) l.addTo(map);
+
+  const markers = [];
   for (const p of pins.values()) {
     const marker = L.marker(p.at, {
-      icon: L.divIcon({ className: 'pin', html: `<span style="background:${p.color}">${p.icon}</span>`, iconSize: [28, 28], iconAnchor: [14, 14] }),
+      icon: L.divIcon({ className: 'pin', html: `<span style="background:${p.color}">${p.icon}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] }),
       title: p.place,
+      riseOnHover: true,
     }).addTo(map);
     const label = p.dates.length <= 2 ? p.dates.join(' / ') : `${p.dates.slice(0, 2).join(' / ')} +${p.dates.length - 2}`;
-    marker.bindTooltip(esc(label), { permanent: true, direction: 'right', offset: [12, 0], className: 'pin-date' });
+    marker.bindTooltip(esc(label), { permanent: true, direction: 'right', offset: [11, 0], className: 'pin-date' });
     marker.bindPopup(`<strong>${esc(p.place)}</strong><br>${esc(p.dates.join(' · '))}`);
+    markers.push({ marker, p });
   }
-  if (all.length >= 2) map.fitBounds(L.latLngBounds(all), { padding: [40, 40], maxZoom: 10 });
-  else if (all.length === 1) map.setView(all[0], 6);
-  else map.setView([30, 0], minZoom);
+
+  let keyEl = null;
+  const fitAll = () => {
+    // Keep the trip clear of the key (bottom left) and the button (top right).
+    const keyH = keyEl ? keyEl.offsetHeight + 24 : 40;
+    if (all.length >= 2) map.fitBounds(L.latLngBounds(all), { paddingTopLeft: [36, 48], paddingBottomRight: [70, keyH], maxZoom: 10 });
+    else if (all.length === 1) map.setView(all[0], 6);
+    else map.setView([30, 0], minZoom);
+  };
+
+  // Labels that would overlap an earlier one are hidden until you zoom in.
+  const declutter = () => {
+    const kept = [];
+    for (const { marker } of markers) {
+      const tip = marker.getTooltip()?.getElement();
+      if (!tip) continue;
+      tip.classList.remove('hidden');
+      const r = tip.getBoundingClientRect();
+      const clash = kept.some(k => r.left < k.right + 2 && r.right > k.left - 2 && r.top < k.bottom + 1 && r.bottom > k.top - 1);
+      if (clash) tip.classList.add('hidden'); else kept.push(r);
+    }
+  };
+  map.on('zoomend moveend', declutter);
+
+  // Whole-trip button and the key, inside the map.
+  const Btn = L.Control.extend({
+    onAdd() {
+      const b = L.DomUtil.create('button', 'map-btn');
+      b.type = 'button';
+      b.textContent = 'Whole trip';
+      L.DomEvent.disableClickPropagation(b);
+      b.addEventListener('click', fitAll);
+      return b;
+    },
+  });
+  new Btn({ position: 'topright' }).addTo(map);
+  const cruises = cruiseNo;
+  const Key = L.Control.extend({
+    onAdd() {
+      const d = L.DomUtil.create('div', 'map-key');
+      keyEl = d;
+      const cruiseSwatch = cruises > 1
+        ? `<i style="background:linear-gradient(90deg,${CRUISE_COLORS.slice(0, Math.min(cruises, 3)).join(',')})"></i>Cruises (each its own colour)`
+        : `<i style="background:${CRUISE_COLORS[0]}"></i>Cruise`;
+      d.innerHTML = `<span><i style="background:${COLORS.Flight}"></i>Flights</span>
+        <span><i style="background:${COLORS.Hotel}"></i>Hotels</span>
+        ${cruises ? `<span>${cruiseSwatch}</span>` : ''}
+        <span><i style="background:${COLORS['Public Transport']}"></i>Transport</span>
+        <span class="faint">Dashed = still to come</span>`;
+      return d;
+    },
+  });
+  new Key({ position: 'bottomleft' }).addTo(map);
+
+  fitAll();
+  setTimeout(declutter, 50);
+
+  // Places in the order they are visited, with their dates; click to zoom in.
+  if (listEl) {
+    const places = [...markers].sort((a, b) => String(a.p.first).localeCompare(String(b.p.first)));
+    listEl.innerHTML = places.length ? `<ol class="places">${places.map(({ p }, n) =>
+      `<li><button type="button" data-place="${n}"><span class="dot-c" style="background:${p.color}">${p.icon}</span>
+        <span class="pl">${esc(p.place || 'Place')}</span><span class="pd">${esc(p.dates.join(' · '))}</span></button></li>`).join('')}</ol>` : '';
+    listEl.onclick = e => {
+      const b = e.target.closest('[data-place]');
+      if (!b) return;
+      const { marker, p } = places[+b.dataset.place];
+      map.flyTo(p.at, Math.max(map.getZoom(), 7), { duration: 0.8 });
+      setTimeout(() => marker.openPopup(), 850);
+      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+  }
   return [...missing];
 }
