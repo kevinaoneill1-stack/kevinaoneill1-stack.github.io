@@ -455,7 +455,7 @@ function sharingHtml(t) {
 
   // Website link (for all shared trips)
   let html = `<section class="ff-card">
-    <div class="ff-head"><h3>Website link</h3>
+    <div class="ff-head"><h3>Main link <span class="muted small">· all shared trips</span></h3>
       ${f ? `<span class="ff-badge ${on ? 'on' : 'off'}">${on ? 'On' : 'Off'}</span>` : ''}</div>`;
   if (!f) {
     html += '<p class="muted">Loading…</p>';
@@ -477,17 +477,31 @@ function sharingHtml(t) {
 
   // This trip
   const n = items.filter(i => isShared(t, i)).length;
+  const own = t.followLinkOn === true && !!t.followCode;
+  const anywhere = shared || own;
   html += `<section class="ff-card">
     <div class="ff-head"><h3>This trip</h3>
-      <span class="ff-badge ${shared ? 'on' : 'off'}">${shared ? `Shared · ${n} of ${items.length}` : 'Not shared'}</span></div>
+      <span class="ff-badge ${anywhere ? 'on' : 'off'}">${anywhere ? `Shared · ${n} of ${items.length}` : 'Not shared'}</span></div>
     <label class="switch"><input type="checkbox" data-share="trip" ${shared ? 'checked' : ''}><span class="track"></span>
-      <span><strong>Share this trip</strong><br><span class="muted small">Show it on the Follow website.</span></span></label>
-    <label class="switch ${shared ? '' : 'dim'}"><input type="checkbox" data-share="new" ${t.followNewItems !== false ? 'checked' : ''} ${shared ? '' : 'disabled'}><span class="track"></span>
+      <span><strong>Share on the main link</strong><br><span class="muted small">Together with your other shared trips.</span></span></label>
+    <label class="switch ${anywhere ? '' : 'dim'}"><input type="checkbox" data-share="new" ${t.followNewItems !== false ? 'checked' : ''} ${anywhere ? '' : 'disabled'}><span class="track"></span>
       <span><strong>Share new items automatically</strong><br><span class="muted small">Items added later are shared unless you untick them.</span></span></label>
   </section>`;
 
+  // This trip's own link
+  const tripLink = t.followCode ? `${FOLLOW_SITE}?k=${t.followCode}` : '';
+  html += `<section class="ff-card">
+    <div class="ff-head"><h3>Trip link</h3><span class="ff-badge ${own ? 'on' : 'off'}">${own ? 'On' : 'Off'}</span></div>
+    <label class="switch"><input type="checkbox" data-share="triplink" ${own ? 'checked' : ''}><span class="track"></span>
+      <span><strong>This trip's own link</strong><br><span class="muted small">A separate link that shows only this trip – for the people on it.</span></span></label>
+    ${own ? `<div class="ff-link"><a href="${esc(tripLink)}" target="_blank" rel="noopener">${esc(tripLink)}</a>
+        <button data-act="trip-link-copy">Copy</button>
+        <a class="button-like" href="${esc(tripLink)}" target="_blank" rel="noopener">Open</a></div>
+      <div class="ff-actions quiet"><button class="ghost" data-act="trip-link-new">Make a new trip link</button></div>` : ''}
+  </section>`;
+
   // Items
-  if (shared) {
+  if (anywhere) {
     html += `<section class="ff-card ff-items">
       <div class="ff-head"><h3>Itinerary items</h3><span class="muted small">${n} of ${items.length} shared</span>
         <span class="ff-btns"><button class="ghost" data-act="share-all">All</button><button class="ghost" data-act="share-none">None</button></span></div>`;
@@ -527,6 +541,10 @@ async function shareChange(input) {
       if (!current) throw new Error('This trip has been deleted.');
       const t = structuredClone(current);
       if (input.dataset.share === 'trip') t.followShared = input.checked;
+      if (input.dataset.share === 'triplink') {
+        if (input.checked && !t.followCode) t.followCode = newFollowCode();
+        t.followLinkOn = input.checked;
+      }
       if (input.dataset.share === 'new') t.followNewItems = input.checked;
       if (input.dataset.shareItem) {
         const it = (t.items || []).find(i => i.id === input.dataset.shareItem);
@@ -535,9 +553,41 @@ async function shareChange(input) {
       t.updatedAt = C.fromWall(C.nowWall(), state.zone);
       return t;
     });
+    if (input.dataset.share === 'triplink') {
+      const t = state.trips.get(tripId);
+      if (!input.checked && t?.followCode) await deleteDoc(doc(db, 'follow', t.followCode)); // gone at once
+      toast(input.checked ? 'Trip link on. It goes live when the Travel app next runs.' : 'Trip link off. Nobody can see this trip with it.', 6000);
+    }
   } catch (err) {
     toast(friendly(err), 6000);
     render();
+  }
+}
+
+async function tripLinkAction(act) {
+  const tripId = currentTripId();
+  const t = state.trips.get(tripId);
+  if (!t) return;
+  try {
+    if (act === 'trip-link-copy') {
+      await navigator.clipboard.writeText(`${FOLLOW_SITE}?k=${t.followCode}`);
+      toast('Trip link copied');
+    } else if (act === 'trip-link-new') {
+      if (!confirm(`Anyone using the current link for "${t.title}" will no longer see it. Make a new trip link?`)) return;
+      const old = t.followCode;
+      await writeTrip(tripId, current => {
+        if (!current) throw new Error('This trip has been deleted.');
+        const next = structuredClone(current);
+        next.followCode = newFollowCode();
+        next.followLinkOn = true;
+        next.updatedAt = C.fromWall(C.nowWall(), state.zone);
+        return next;
+      });
+      if (old) await deleteDoc(doc(db, 'follow', old));
+      toast('New trip link made. It goes live when the Travel app next runs.', 6000);
+    }
+  } catch (err) {
+    toast(friendly(err), 6000);
   }
 }
 
@@ -587,6 +637,7 @@ $('detailPane').addEventListener('click', e => {
   if (act === 'edit-item') openItem(id, b.dataset.id);
   if (act === 'share-all' || act === 'share-none') setItemsShared(id, act === 'share-all').catch(err => toast(friendly(err), 6000));
   if (act.startsWith('link-')) linkAction(act);
+  if (act.startsWith('trip-link-')) tripLinkAction(act);
 });
 
 $('detailPane').addEventListener('change', e => {
