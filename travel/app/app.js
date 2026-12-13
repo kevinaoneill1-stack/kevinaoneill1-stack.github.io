@@ -12,9 +12,9 @@ import {
   getFirestore, collection, query, where, onSnapshot, doc, runTransaction, deleteDoc, setDoc,
   serverTimestamp, arrayUnion,
 } from 'firebase/firestore';
-import * as C from './core.js?v=12';
-import { summaryHtml, expandedHtml } from './views.js?v=12';
-import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=12';
+import * as C from './core.js?v=13';
+import { summaryHtml, expandedHtml } from './views.js?v=13';
+import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=13';
 
 // The app's own web configuration (lib/firebase_options.dart). These values
 // identify the project; access to data is protected by sign-in and the
@@ -249,6 +249,26 @@ function currentTripId() {
 
 const TABS = [['itinerary', 'Itinerary'], ['summary', 'Summary'], ['expanded', 'Expanded'], ['map', 'Map'], ['sharing', 'Family & Friends']];
 
+/** The Not confirmed page: #/unconfirmed (current and future trips) or #/unconfirmed/all (past trips too). */
+function unconfirmedRoute() {
+  const m = /^#\/unconfirmed(\/all)?\/?$/.exec(location.hash);
+  return m ? { all: !!m[1] } : null;
+}
+
+/** Trips with items not marked Confirmed, soonest trip first, items in date order. Skips cancelled trips. */
+function unconfirmedGroups(includePast) {
+  const today = C.wallDay(C.nowWall());
+  const groups = [];
+  for (const t of C.sortedTrips([...state.trips.values()])) {
+    if (t.status === 'Cancelled') continue;
+    const past = C.wallDay(wall(t.endDate)) < today;
+    if (past && !includePast) continue;
+    const items = C.sortedItems(t).filter(i => !i.isConfirmed);
+    if (items.length) groups.push({ trip: t, items, past });
+  }
+  return groups;
+}
+
 function currentTab() {
   const m = /^#\/trip\/[^/]+\/(\w+)/.exec(location.hash);
   return m && TABS.some(t => t[0] === m[1]) ? m[1] : 'itinerary';
@@ -280,6 +300,9 @@ function renderList() {
       'No trips yet. Add one here or in the app (make sure Cloud Sync is on in the app).'}</p>`;
     return;
   }
+  const open = unconfirmedGroups(false).reduce((n, g) => n + g.items.length, 0);
+  let html = `<a class="list-link ${unconfirmedRoute() ? 'selected' : ''}" href="#/unconfirmed">
+    <span class="t">Not confirmed</span><span class="tag ${open ? 'warn' : 'ok'}">${open}</span></a>`;
   // Newest year first, trips in date order within each year (as in the app).
   const byYear = new Map();
   for (const t of trips) {
@@ -290,7 +313,6 @@ function renderList() {
   const selected = currentTripId();
   const today = C.wallDay(C.nowWall());
   const dayMs = w => Date.UTC(+w.slice(0, 4), +w.slice(5, 7) - 1, +w.slice(8, 10));
-  let html = '';
   for (const y of [...byYear.keys()].sort().reverse()) {
     const list = byYear.get(y);
     html += `<div class="year"><span>${esc(y)}</span><span class="count">${list.length} trip${list.length === 1 ? '' : 's'}</span></div>`;
@@ -319,7 +341,9 @@ function renderList() {
 function renderDetail() {
   const pane = $('detailPane');
   const id = currentTripId();
-  $('app').classList.toggle('show-detail', !!id);
+  const unconfirmed = unconfirmedRoute();
+  $('app').classList.toggle('show-detail', !!id || !!unconfirmed);
+  if (unconfirmed) { pane.innerHTML = unconfirmedHtml(unconfirmed.all); delete pane.dataset.map; return; }
   if (!id) {
     pane.innerHTML = `<p class="empty">${state.loaded && state.trips.size ? 'Choose a trip to see its itinerary.' : ''}</p>`;
     return;
@@ -392,24 +416,37 @@ function renderDetail() {
   if (!items.length) html += '<p class="muted">No itinerary items yet.</p>';
   let lastDay = '';
   for (const it of items) {
-    const is = wall(it.startDate), ie = wall(it.endDate);
+    const is = wall(it.startDate);
     const day = C.wallDay(is);
     if (day !== lastDay) { html += `<div class="day">${esc(C.fmtDay(is))}</div>`; lastDay = day; }
-    const driveRoute = it.category === 'Drive' ? C.driveRoute(it) : [];
-    const where = driveRoute.length
-      ? driveRoute.map(p => esc(p.place) + (p.cycling ? ' <span title="Cycling viewing stop">🚲</span>' : '')).join(' <span class="arrow">→</span> ')
-      : C.ROUTE_CATEGORIES.has(it.category) && (it.departureLocation || it.arrivalLocation)
-      ? `${esc(it.departureLocation || '?')} <span class="arrow">→</span> ${esc(it.arrivalLocation || '?')}` : esc(it.location || '');
-    // End: a time on the same day, else the day and time it ends.
-    const end = ie === is ? '' : C.wallDay(ie) !== day ? `${C.fmtShort(ie)} ${C.fmtTime(ie)}` : C.fmtTime(ie);
-    const sub = t.subTrips?.find(st => st.id === it.subTripID);
-    const stops = it.category === 'Cruise' ? C.cruiseStops(it, state.zone).filter(s => !C.isAtSea(s.placeName)).length : 0;
-    const driveStopCount = it.category === 'Drive' ? C.driveStops(it).length : 0;
-    const extra = [it.providerName, stops ? `${stops} port${stops === 1 ? '' : 's'}` : '',
-      driveStopCount ? `${driveStopCount} stop${driveStopCount === 1 ? '' : 's'}` : ''].filter(Boolean).map(esc);
-    const subTrip = sub ? `<span class="tag">${esc(sub.number ? `${sub.number} ${sub.title}` : sub.title)}</span>` : '';
-    html += `<button class="item" data-cat="${esc(it.category)}" data-act="edit-item" data-id="${esc(it.id)}">
-      <span class="when"><span class="start">${esc(C.fmtTime(is))}</span>${end ? `<span class="end">to ${esc(end)}</span>` : ''}</span>
+    html += itemRowHtml(t, it);
+  }
+
+  if (t.notes) html += `<h2 class="section">Notes</h2><p class="text-block">${esc(t.notes)}</p>`;
+  html += readOnlySections(t);
+  pane.innerHTML = html;
+}
+
+/** One itinerary row, as on the Itinerary tab. `opts.tripId` makes it open that trip's item; `opts.showDay` puts the day in the time column. */
+function itemRowHtml(t, it, opts = {}) {
+  const is = wall(it.startDate), ie = wall(it.endDate);
+  const day = C.wallDay(is);
+  const driveRoute = it.category === 'Drive' ? C.driveRoute(it) : [];
+  const where = driveRoute.length
+    ? driveRoute.map(p => esc(p.place) + (p.cycling ? ' <span title="Cycling viewing stop">🚲</span>' : '')).join(' <span class="arrow">→</span> ')
+    : C.ROUTE_CATEGORIES.has(it.category) && (it.departureLocation || it.arrivalLocation)
+    ? `${esc(it.departureLocation || '?')} <span class="arrow">→</span> ${esc(it.arrivalLocation || '?')}` : esc(it.location || '');
+  // End: a time on the same day, else the day and time it ends.
+  const end = ie === is ? '' : C.wallDay(ie) !== day ? `${C.fmtShort(ie)} ${C.fmtTime(ie)}` : C.fmtTime(ie);
+  const sub = t.subTrips?.find(st => st.id === it.subTripID);
+  const stops = it.category === 'Cruise' ? C.cruiseStops(it, state.zone).filter(s => !C.isAtSea(s.placeName)).length : 0;
+  const driveStopCount = it.category === 'Drive' ? C.driveStops(it).length : 0;
+  const extra = [it.providerName, stops ? `${stops} port${stops === 1 ? '' : 's'}` : '',
+    driveStopCount ? `${driveStopCount} stop${driveStopCount === 1 ? '' : 's'}` : ''].filter(Boolean).map(esc);
+  const subTrip = sub ? `<span class="tag">${esc(sub.number ? `${sub.number} ${sub.title}` : sub.title)}</span>` : '';
+  const trip = opts.tripId ? ` data-trip="${esc(opts.tripId)}"` : '';
+  return `<button class="item" data-cat="${esc(it.category)}" data-act="edit-item" data-id="${esc(it.id)}"${trip}>
+      <span class="when">${opts.showDay ? `<span class="on">${esc(C.fmtShort(is))}</span>` : ''}<span class="start">${esc(C.fmtTime(is))}</span>${end ? `<span class="end">to ${esc(end)}</span>` : ''}</span>
       <span class="icon" aria-hidden="true">${C.categoryIcon(it.category)}</span>
       <span class="body">
         <span class="title">${esc(it.title || it.category)}</span>
@@ -422,11 +459,35 @@ function renderDetail() {
         ${Number(it.costAmount) > 0 ? `<span class="cost">${esc(money(it.costAmount, it.currencyCode))}</span>` : ''}
       </span>
     </button>`;
-  }
+}
 
-  if (t.notes) html += `<h2 class="section">Notes</h2><p class="text-block">${esc(t.notes)}</p>`;
-  html += readOnlySections(t);
-  pane.innerHTML = html;
+/** Every item not marked Confirmed, grouped by trip. Click an item to edit it (tick Confirmed there). */
+function unconfirmedHtml(all) {
+  let html = `<button class="ghost back" onclick="location.hash='#/'">‹ Trips</button>
+    <h1>Not confirmed</h1>
+    <p class="meta">Itinerary items not yet marked Confirmed, by trip. Cancelled trips are left out.</p>
+    <nav class="tabs">
+      <a href="#/unconfirmed" class="${all ? '' : 'on'}">Current &amp; upcoming trips</a>
+      <a href="#/unconfirmed/all" class="${all ? 'on' : ''}">All trips</a>
+    </nav>`;
+  if (!state.loaded) return html + '<p class="muted">Loading…</p>';
+  const groups = unconfirmedGroups(all);
+  if (!groups.length) {
+    return html + `<p class="empty">Everything is confirmed${all ? '' : ' for your current and upcoming trips'}.</p>`;
+  }
+  const total = groups.reduce((n, g) => n + g.items.length, 0);
+  html += `<p class="muted small">${total} item${total === 1 ? '' : 's'} in ${groups.length} trip${groups.length === 1 ? '' : 's'}.
+    Click an item to edit it and tick Confirmed.</p>`;
+  for (const { trip: t, items, past } of groups) {
+    const s = wall(t.startDate), e = wall(t.endDate);
+    const enc = encodeURIComponent(t.id);
+    html += `<h2 class="section uc-trip${past ? ' past' : ''}">
+      <a href="#/trip/${enc}">${esc(t.title || 'Untitled trip')}</a>
+      <span class="badge">${esc(C.fmtShort(s))} – ${esc(C.fmtShort(e))} ${esc(C.wallDay(e).slice(0, 4))} · ${items.length} not confirmed</span>
+      <a class="uc-open" href="#/trip/${enc}">Open trip ›</a></h2>`;
+    html += items.map(it => itemRowHtml(t, it, { tripId: t.id, showDay: true })).join('');
+  }
+  return html;
 }
 
 function readOnlySections(t) {
@@ -659,7 +720,7 @@ $('detailPane').addEventListener('click', e => {
     b.setAttribute('aria-pressed', String(state.hideCosts));
   }
   if (act === 'add-item') openItem(id, null);
-  if (act === 'edit-item') openItem(id, b.dataset.id);
+  if (act === 'edit-item') openItem(b.dataset.trip || id, b.dataset.id);
   if (act === 'share-all' || act === 'share-none') setItemsShared(id, act === 'share-all').catch(err => toast(friendly(err), 6000));
   if (act.startsWith('link-')) linkAction(act);
   if (act.startsWith('trip-link-')) tripLinkAction(act);
