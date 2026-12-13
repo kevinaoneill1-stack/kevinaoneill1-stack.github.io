@@ -13,9 +13,9 @@ import {
   getFirestore, collection, query, where, onSnapshot, doc, runTransaction, deleteDoc, setDoc,
   serverTimestamp, arrayUnion, deleteField,
 } from 'firebase/firestore';
-import * as C from './core.js?v=13';
-import { summaryHtml, expandedHtml } from './views.js?v=13';
-import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=13';
+import * as C from './core.js?v=14';
+import { summaryHtml, expandedHtml } from './views.js?v=14';
+import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=14';
 
 // The app's own web configuration (lib/firebase_options.dart). These values
 // identify the project; access to data is protected by sign-in and the
