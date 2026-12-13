@@ -387,3 +387,17 @@ body.hide-costs .cost, body.hide-costs .averages, body.hide-costs table.summary 
 body.hide-costs .x-pn { visibility: hidden; }
 .costs-hidden-only { display: none; }
 body.hide-costs .costs-hidden-only { display: inline; }
+
+/* Not confirmed page and its link at the top of the trips list. */
+.list-link { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-left: 4px solid transparent; text-decoration: none;
+  color: inherit; border-bottom: 1px solid var(--line); font-weight: 650; }
+.list-link .t { flex: 1; }
+.list-link:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.list-link.selected { background: var(--sel); border-left-color: var(--accent); }
+.tag.warn { color: var(--warn); } .tag.ok { color: var(--ok); }
+h2.uc-trip a { color: inherit; text-decoration: none; }
+h2.uc-trip a:hover { text-decoration: underline; }
+h2.uc-trip { flex-wrap: wrap; }
+h2.uc-trip .uc-open { margin-left: auto; font-size: .85rem; font-weight: 600; color: var(--accent); }
+h2.uc-trip.past > a:first-child { opacity: .75; }
+.item .when .on { font-size: .78rem; color: var(--muted); font-weight: 600; }
