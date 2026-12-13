@@ -18,8 +18,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<link rel="stylesheet" href="style.css?v=11">
-<script type="module" src="app.js?v=11"></script>
+<link rel="stylesheet" href="style.css?v=12">
+<script type="module" src="app.js?v=12"></script>
 </head>
 <body>
 <header class="topbar">
@@ -85,7 +85,7 @@
         </div>
         <p class="muted small" id="tripNights"></p>
       </fieldset>
-      <fieldset>
+      <fieldset class="cost">
         <legend>Budget</legend>
         <div class="row">
           <label>Planned budget <input name="plannedBudgetAmount" inputmode="decimal" placeholder="0.00"></label>
@@ -149,10 +149,10 @@
         </div>
       </fieldset>
       <fieldset>
-        <legend>Cost</legend>
+        <legend><span class="cost">Cost</span><span class="costs-hidden-only">Rating</span></legend>
         <div class="row">
-          <label>Amount <input name="costAmount" inputmode="decimal" placeholder="0.00"></label>
-          <label class="narrow">Currency <input name="currencyCode" list="currencies" maxlength="3"></label>
+          <label class="cost">Amount <input name="costAmount" inputmode="decimal" placeholder="0.00"></label>
+          <label class="narrow cost">Currency <input name="currencyCode" list="currencies" maxlength="3"></label>
           <label>Rating <select name="rating"></select></label>
         </div>
       </fieldset>
