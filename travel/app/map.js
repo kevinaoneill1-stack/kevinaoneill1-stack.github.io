@@ -1,12 +1,13 @@
 // Travel web – a trip on a world map (Leaflet + OpenStreetMap), like the
 // app's Travel Map and the Follow website: flights as great circles, cruises
 // along their ports (each cruise its own colour), dates beside each place,
+// drives along the roads through their stops (deep magenta, as in the app),
 // dashed = still to come.
 //
 // Places are found in your saved Destinations first (as the app does), then
 // with Open-Meteo's place search; results are remembered in this browser.
 
-import * as C from './core.js';
+import * as C from './core.js?v=12';
 
 const CACHE_KEY = 'travel.geo.v2'; // v2: smarter address lookups
 try { localStorage.removeItem('travel.geo.v1'); } catch { /* ignore */ }
@@ -24,6 +25,7 @@ export function clearPlaceCache() {
 
 const COLORS = { Flight: '#ff2d55', Hotel: '#32ade6', 'Car Hire': '#34c759', 'Public Transport': '#ff9f0a', Transfer: '#ff9f0a', Taxi: '#ff9f0a' };
 const CRUISE_COLORS = ['#af52de', '#40d9d1', '#ffd60a', '#d99461', '#5e5ce6', '#f28cf2', '#99ccd9', '#b0b0b8'];
+const DRIVE_COLOR = '#d5007f'; // the app's Travel Map drive colour (Build 177)
 const JOURNEYS = new Set(['Flight', 'Public Transport', 'Transfer', 'Taxi', 'Car Hire', 'Cruise']);
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -80,6 +82,33 @@ async function locate(place, destinations) {
   return found;
 }
 
+const ROUTE_KEY = 'travel.roads.v1';
+const roads = (() => { try { return JSON.parse(localStorage.getItem(ROUTE_KEY) || '{}'); } catch { return {}; } })();
+
+/**
+ * The driving route through `points` ([lat, lon], in order) from OSRM, as the
+ * app does, remembered in this browser; null when there is no road route
+ * (offline, across the sea, or a place more than 5 km from a road).
+ */
+async function roadRoute(points) {
+  if (points.length < 2) return null;
+  const coords = points.map(([la, lo]) => `${lo.toFixed(5)},${la.toFixed(5)}`).join(';');
+  if (roads[coords]) return roads[coords];
+  try {
+    const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${coords}?overview=simplified&geometries=geojson`);
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (j.code !== 'Ok' || !j.routes?.length) return null;
+    // OSRM moves a place it cannot reach by road to the nearest road, however far away.
+    if ((j.waypoints || []).some(w => (w.distance || 0) > 5000)) return null;
+    const line = (j.routes[0].geometry?.coordinates || []).filter(p => p.length >= 2).map(p => [p[1], p[0]]);
+    if (line.length < 2) return null;
+    roads[coords] = line;
+    try { localStorage.setItem(ROUTE_KEY, JSON.stringify(roads)); } catch { /* storage full: still drawn */ }
+    return line;
+  } catch { return null; }
+}
+
 /** Points along the great circle from a to b (continuous across the date line). */
 function arc(a, b, steps = 48) {
   const rad = x => x * Math.PI / 180, deg = x => x * 180 / Math.PI;
@@ -128,7 +157,7 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
   const pins = new Map(); // "lat,lon" -> {at, color, icon, place, dates[]}
   const lines = [];
   const missing = new Set();
-  let cruiseNo = 0;
+  let cruiseNo = 0, drives = 0, cycling = false;
 
   const status = i => (Date.parse(i.endDate) <= now ? 'done' : Date.parse(i.startDate) <= now ? 'now' : 'future');
   const pin = (at, color, icon, place, from, to) => {
@@ -145,7 +174,8 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
   };
 
   for (const i of items) {
-    const color = i.category === 'Cruise' ? CRUISE_COLORS[cruiseNo++ % CRUISE_COLORS.length] : (COLORS[i.category] || '#f2db94');
+    const color = i.category === 'Cruise' ? CRUISE_COLORS[cruiseNo++ % CRUISE_COLORS.length]
+      : i.category === 'Drive' ? DRIVE_COLOR : (COLORS[i.category] || '#f2db94');
     const icon = C.categoryIcon(i.category);
     const s = C.toWall(i.startDate, zone), e = C.toWall(i.endDate, zone);
     let points = [];
@@ -158,7 +188,20 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
       }
     }
     const placed = ports.filter(p => p.at);
-    if (placed.length >= 2) {
+    if (i.category === 'Drive') {
+      // Start, the stops in order, Finish – along the roads.
+      const route = C.driveRoute(i);
+      if (route.length) drives++;
+      for (const [n, p] of route.entries()) {
+        const at = await find(p.place);
+        if (!at) continue;
+        if (p.cycling) cycling = true;
+        pin(at, color, p.cycling ? '🚲' : icon, p.place, n === route.length - 1 ? e : s);
+        if (p.cycling) pins.get(at.join(',')).icon = '🚲';
+        if (!points.length || points[points.length - 1].join() !== at.join()) points.push(at);
+      }
+      if (points.length >= 2) points = (await roadRoute(points)) || points;
+    } else if (placed.length >= 2) {
       points = placed.map(p => p.at);
       for (const p of placed) pin(p.at, color, icon, p.stop.placeName, p.stop.arrival, p.stop.arrivalAllDay ? null : p.stop.departure);
     } else {
@@ -171,6 +214,8 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
     }
     if (points.length >= 2) {
       const st = status(i);
+      // Drives have a white outline so they stand out on the map (as in the app).
+      if (i.category === 'Drive') lines.push(L.polyline(points, { color: '#fff', weight: (st === 'now' ? 5 : 3.5) + 4, opacity: st === 'done' ? 0.5 : 0.9 }));
       lines.push(L.polyline(points, {
         color, weight: st === 'now' ? 5 : 3.5, opacity: st === 'done' ? 0.55 : 0.95,
         dashArray: st === 'future' ? '10 7' : null,
@@ -253,6 +298,8 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
         <span><i style="background:${COLORS.Hotel}"></i>Hotels</span>
         ${cruises ? `<span>${cruiseSwatch}</span>` : ''}
         <span><i style="background:${COLORS['Public Transport']}"></i>Transport</span>
+        ${drives ? `<span><i style="background:${DRIVE_COLOR}"></i>Drives</span>` : ''}
+        ${cycling ? '<span>🚲 Cycling viewing stop</span>' : ''}
         <span class="faint">Dashed = still to come</span>`;
       return d;
     },
