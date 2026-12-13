@@ -201,6 +201,11 @@
           <button type="button" id="setSignOut">Sign out</button></div>
         <p class="muted small">Trips sync live with the Travel app (Cloud Sync).</p>
       </fieldset>
+      <fieldset id="setCostsPassBox">
+        <legend>Costs</legend>
+        <p class="muted small">Hide costs with the button on a trip page. Showing them again needs your costs passcode.</p>
+        <div class="ff-actions quiet"><button type="button" id="setCostsPass" hidden>Change costs passcode</button></div>
+      </fieldset>
       <fieldset>
         <legend>Map</legend>
         <div class="set-row"><span id="geoCount" class="muted"></span>
@@ -215,6 +220,30 @@
         <span class="spacer"></span>
         <button type="button" data-cancel>Cancel</button>
         <button class="primary" type="submit">Save</button>
+      </div>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Costs passcode -->
+<dialog id="costsPassDialog" class="small">
+  <form method="dialog" id="costsPassForm" class="editor sectioned">
+    <header class="ed-head">
+      <h2 id="costsPassTitle">Show costs</h2>
+      <button type="button" class="ghost ed-close" data-cancel aria-label="Close">✕</button>
+    </header>
+    <div class="ed-body">
+      <p class="muted" id="costsPassMsg"></p>
+      <label id="costsPassCodeLabel">Passcode <input name="code" type="password" inputmode="numeric" autocomplete="off" required></label>
+      <label id="costsPassConfirm" hidden>Passcode again <input name="confirm" type="password" inputmode="numeric" autocomplete="off"></label>
+      <button type="button" class="link" id="costsPassForgot" hidden>Forgot passcode?</button>
+    </div>
+    <footer class="ed-foot">
+      <p class="error" data-error hidden></p>
+      <div class="actions">
+        <span class="spacer"></span>
+        <button type="button" data-cancel>Cancel</button>
+        <button class="primary" type="submit">OK</button>
       </div>
     </footer>
   </form>

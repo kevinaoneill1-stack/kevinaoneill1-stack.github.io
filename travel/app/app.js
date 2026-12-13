@@ -7,10 +7,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword, sendPasswordResetEmail, signOut,
+  EmailAuthProvider, reauthenticateWithCredential,
 } from 'firebase/auth';
 import {
   getFirestore, collection, query, where, onSnapshot, doc, runTransaction, deleteDoc, setDoc,
-  serverTimestamp, arrayUnion,
+  serverTimestamp, arrayUnion, deleteField,
 } from 'firebase/firestore';
 import * as C from './core.js?v=13';
 import { summaryHtml, expandedHtml } from './views.js?v=13';
@@ -44,6 +45,7 @@ const state = {
   search: '',
   zone: loadZone(),
   hideCosts: loadHideCosts(),
+  costsPasscodeHash: null, // salted SHA-256 of the costs passcode, kept in your account
   unsub: [],
 };
 
@@ -62,6 +64,18 @@ function loadHideCosts() {
 
 function applyHideCosts() {
   document.body.classList.toggle('hide-costs', state.hideCosts);
+  for (const b of document.querySelectorAll('[data-act="toggle-costs"]')) {
+    b.textContent = state.hideCosts ? 'Show costs' : 'Hide costs';
+    b.setAttribute('aria-pressed', String(state.hideCosts));
+  }
+  const change = document.getElementById('setCostsPass');
+  if (change) change.hidden = state.hideCosts || !state.costsPasscodeHash;
+}
+
+function setHideCosts(on) {
+  state.hideCosts = on;
+  try { localStorage.setItem('travel.hideCosts', on ? '1' : '0'); } catch { /* ignore */ }
+  applyHideCosts();
 }
 
 const $ = id => document.getElementById(id);
@@ -100,6 +114,8 @@ onAuthStateChanged(auth, user => {
   state.destinations = [];
   state.destinationsLoaded = false;
   state.follow = null;
+  state.costsPasscodeHash = null;
+  state.costsPassLoaded = false;
   state.loaded = false;
   if (!user) {
     $('who').textContent = '';
@@ -192,6 +208,13 @@ function startListening(uid) {
     state.destinationsLoaded = true;
     if (currentTab() === 'map') renderDetail(); // place points from your Destinations first
   }, () => { state.destinationsLoaded = true; /* destinations are optional */ }));
+
+  // Costs passcode (web page only), so it is the same in every browser you sign in to.
+  state.unsub.push(onSnapshot(webSettingsRef(uid), snap => {
+    state.costsPasscodeHash = (snap.data() || {}).costsPasscodeHash || null;
+    state.costsPassLoaded = true;
+    applyHideCosts();
+  }, () => { state.costsPassLoaded = true; }));
 
   state.unsub.push(onSnapshot(followLinkRef(uid), snap => {
     const m = snap.data() || {};
@@ -713,11 +736,14 @@ $('detailPane').addEventListener('click', e => {
   const act = b.dataset.act;
   if (act === 'edit-trip') openTrip(id);
   if (act === 'toggle-costs') {
-    state.hideCosts = !state.hideCosts;
-    try { localStorage.setItem('travel.hideCosts', state.hideCosts ? '1' : '0'); } catch { /* ignore */ }
-    applyHideCosts();
-    b.textContent = state.hideCosts ? 'Show costs' : 'Hide costs';
-    b.setAttribute('aria-pressed', String(state.hideCosts));
+    if (!state.costsPassLoaded) toast('Still loading – try again in a moment.');
+    else if (!state.hideCosts) {
+      // Hiding needs a passcode to show them again: set one the first time.
+      if (state.costsPasscodeHash) setHideCosts(true);
+      else openCostsPass('set', () => setHideCosts(true));
+    } else {
+      openCostsPass('enter', () => setHideCosts(false));
+    }
   }
   if (act === 'add-item') openItem(id, null);
   if (act === 'edit-item') openItem(b.dataset.trip || id, b.dataset.id);
@@ -763,7 +789,7 @@ function changedFields(initial, current) {
 function wireDialog(dialog) {
   for (const b of dialog.querySelectorAll('[data-cancel]')) b.addEventListener('click', () => dialog.close());
 }
-for (const d of ['tripDialog', 'itemDialog', 'settingsDialog']) wireDialog($(d));
+for (const d of ['tripDialog', 'itemDialog', 'settingsDialog', 'costsPassDialog']) wireDialog($(d));
 
 function showError(form, msg) {
   const p = form.querySelector('[data-error]');
@@ -1161,6 +1187,105 @@ function updateGeoCount() {
   $('geoClear').disabled = !n;
 }
 
+// ------------------------------------------------------------------ costs passcode
+
+function webSettingsRef(uid) {
+  return doc(db, 'users', uid, 'web', 'settings');
+}
+
+const passDigits = v => String(v || '').replace(/[^0-9]/g, '');
+
+async function costsPassHash(code) {
+  const data = new TextEncoder().encode(`travel-costs:${state.user.uid}:${passDigits(code)}`);
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+let costsPass = null; // { mode: 'set' | 'enter' | 'forgot', done }
+
+const COSTS_PASS_TEXT = {
+  set: ['Set a costs passcode', 'Costs will need this passcode to show again. It is kept in your account, so it works in every browser you sign in to.', 'Save and hide costs'],
+  change: ['Change costs passcode', 'Enter the new passcode twice.', 'Save'],
+  enter: ['Show costs', 'Enter your costs passcode.', 'Show costs'],
+  forgot: ['Forgot costs passcode', 'Enter your Travel account password. Costs show again and the passcode is removed; you set a new one the next time you hide costs.', 'Show costs'],
+};
+
+function openCostsPass(mode, done) {
+  costsPass = { mode, done };
+  const form = $('costsPassForm');
+  const [title, msg, ok] = COSTS_PASS_TEXT[mode];
+  $('costsPassTitle').textContent = title;
+  $('costsPassMsg').textContent = msg;
+  form.querySelector('button[type=submit]').textContent = ok;
+  const forgot = mode === 'forgot';
+  form.code.type = 'password';
+  form.code.inputMode = forgot ? 'text' : 'numeric';
+  form.code.autocomplete = forgot ? 'current-password' : 'off';
+  $('costsPassCodeLabel').firstChild.textContent = forgot ? 'Account password ' : 'Passcode ';
+  $('costsPassConfirm').hidden = !(mode === 'set' || mode === 'change');
+  $('costsPassForgot').hidden = mode !== 'enter';
+  form.code.value = '';
+  form.confirm.value = '';
+  showError(form, '');
+  $('costsPassDialog').showModal();
+  form.code.focus();
+}
+
+$('costsPassForgot').addEventListener('click', () => {
+  const done = costsPass?.done;
+  openCostsPass('forgot', done);
+});
+
+$('costsPassForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.currentTarget;
+  if (!costsPass || !state.user) return;
+  const { mode, done } = costsPass;
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  try {
+    if (mode === 'set' || mode === 'change') {
+      const code = passDigits(form.code.value);
+      if (code.length < 4 || code.length > 8) { showError(form, 'Use 4 to 8 digits.'); return; }
+      if (code !== passDigits(form.confirm.value)) { showError(form, 'The two passcodes are not the same.'); return; }
+      const hash = await costsPassHash(code);
+      await setDoc(webSettingsRef(state.user.uid), { costsPasscodeHash: hash, updatedAt: serverTimestamp() }, { merge: true });
+      state.costsPasscodeHash = hash;
+    } else if (mode === 'enter') {
+      if (!state.costsPasscodeHash) { /* no passcode any more */ }
+      else if (await costsPassHash(form.code.value) !== state.costsPasscodeHash) {
+        showError(form, 'That passcode is not right.');
+        form.code.select();
+        return;
+      }
+    } else if (mode === 'forgot') {
+      const user = auth.currentUser;
+      try {
+        await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, form.code.value));
+      } catch (err) {
+        showError(form, authMessage(err));
+        return;
+      }
+      await setDoc(webSettingsRef(state.user.uid), { costsPasscodeHash: deleteField(), updatedAt: serverTimestamp() }, { merge: true });
+      state.costsPasscodeHash = null;
+    }
+    $('costsPassDialog').close();
+    costsPass = null;
+    done?.();
+    applyHideCosts();
+    if (mode === 'change') toast('Costs passcode changed.');
+  } catch (err) {
+    showError(form, friendly(err));
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('setCostsPass').addEventListener('click', () => {
+  $('settingsDialog').close();
+  openCostsPass('change', null);
+});
+
 $('settingsBtn').addEventListener('click', () => {
   const form = $('settingsForm');
   form.zone.value = state.zone;
@@ -1173,6 +1298,7 @@ $('settingsBtn').addEventListener('click', () => {
   $('setEmail').textContent = state.user?.email || '';
   updateZoneNow();
   updateGeoCount();
+  applyHideCosts();
   $('settingsDialog').showModal();
 });
 
