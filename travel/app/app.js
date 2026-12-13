@@ -12,9 +12,9 @@ import {
   getFirestore, collection, query, where, onSnapshot, doc, runTransaction, deleteDoc, setDoc,
   serverTimestamp, arrayUnion,
 } from 'firebase/firestore';
-import * as C from './core.js';
-import { summaryHtml, expandedHtml } from './views.js';
-import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js';
+import * as C from './core.js?v=12';
+import { summaryHtml, expandedHtml } from './views.js?v=12';
+import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=12';
 
 // The app's own web configuration (lib/firebase_options.dart). These values
 // identify the project; access to data is protected by sign-in and the
@@ -384,13 +384,18 @@ function renderDetail() {
     const is = wall(it.startDate), ie = wall(it.endDate);
     const day = C.wallDay(is);
     if (day !== lastDay) { html += `<div class="day">${esc(C.fmtDay(is))}</div>`; lastDay = day; }
-    const where = C.ROUTE_CATEGORIES.has(it.category) && (it.departureLocation || it.arrivalLocation)
+    const driveRoute = it.category === 'Drive' ? C.driveRoute(it) : [];
+    const where = driveRoute.length
+      ? driveRoute.map(p => esc(p.place) + (p.cycling ? ' <span title="Cycling viewing stop">🚲</span>' : '')).join(' <span class="arrow">→</span> ')
+      : C.ROUTE_CATEGORIES.has(it.category) && (it.departureLocation || it.arrivalLocation)
       ? `${esc(it.departureLocation || '?')} <span class="arrow">→</span> ${esc(it.arrivalLocation || '?')}` : esc(it.location || '');
     // End: a time on the same day, else the day and time it ends.
     const end = ie === is ? '' : C.wallDay(ie) !== day ? `${C.fmtShort(ie)} ${C.fmtTime(ie)}` : C.fmtTime(ie);
     const sub = t.subTrips?.find(st => st.id === it.subTripID);
     const stops = it.category === 'Cruise' ? C.cruiseStops(it, state.zone).filter(s => !C.isAtSea(s.placeName)).length : 0;
-    const extra = [it.providerName, stops ? `${stops} port${stops === 1 ? '' : 's'}` : ''].filter(Boolean).map(esc);
+    const driveStopCount = it.category === 'Drive' ? C.driveStops(it).length : 0;
+    const extra = [it.providerName, stops ? `${stops} port${stops === 1 ? '' : 's'}` : '',
+      driveStopCount ? `${driveStopCount} stop${driveStopCount === 1 ? '' : 's'}` : ''].filter(Boolean).map(esc);
     const subTrip = sub ? `<span class="tag">${esc(sub.number ? `${sub.number} ${sub.title}` : sub.title)}</span>` : '';
     html += `<button class="item" data-cat="${esc(it.category)}" data-act="edit-item" data-id="${esc(it.id)}">
       <span class="when"><span class="start">${esc(C.fmtTime(is))}</span>${end ? `<span class="end">to ${esc(end)}</span>` : ''}</span>
@@ -651,6 +656,9 @@ $('newTripBtn').addEventListener('click', () => openTrip(null));
 // ------------------------------------------------------------------ editors
 
 function fillSelect(sel, options, value) {
+  // A value this page does not know (e.g. a type added in a newer app) stays
+  // selected rather than the box opening blank and losing it on save.
+  if (value && !options.some(([v]) => v === value)) options = [...options, [value, value]];
   sel.innerHTML = options.map(([v, label]) => `<option value="${esc(v)}">${esc(label)}</option>`).join('');
   sel.value = value ?? '';
 }
@@ -822,10 +830,12 @@ function openItem(tripId, itemId) {
   form.querySelector('[data-delete]').hidden = !it;
 
   buildCruiseEditor(t, it);
+  buildDriveEditor(it);
 
   updateItemFields();
   showError(form, '');
-  itemEdit = { tripId, itemId: it?.id || null, initial: formValues(form), stops: JSON.stringify(readStops()) };
+  itemEdit = { tripId, itemId: it?.id || null, initial: formValues(form), stops: JSON.stringify(readStops()),
+    driveStops: JSON.stringify(readDriveStops()) };
   $('itemDialog').showModal();
   form.title.focus();
 }
@@ -836,7 +846,58 @@ function updateItemFields() {
   form.querySelector('.route').hidden = !route;
   form.querySelector('.place').hidden = route && !form.location.value;
   form.querySelector('[data-cruise]').hidden = form.category.value !== 'Cruise';
+  const drive = form.category.value === 'Drive';
+  form.querySelector('[data-drive]').hidden = !drive;
+  form.querySelector('[data-from-label]').textContent = drive ? 'Start (driving from)' : 'From';
+  form.querySelector('[data-to-label]').textContent = drive ? 'Finish (driving to)' : 'To';
 }
+
+// Drive stops -------------------------------------------------------------
+
+function driveStopRowHtml(s) {
+  return `<div class="dstop" data-id="${esc(s.id || '')}">
+    <span class="dnum" aria-hidden="true"></span>
+    <input class="d-place" value="${esc(s.placeName || '')}" placeholder="Place" aria-label="Stop">
+    <label class="check small" title="A stop made to watch cycling (shown with a bike on the map)">
+      <input type="checkbox" class="d-cycling" ${s.cycling ? 'checked' : ''}> 🚲 Cycling</label>
+    <button type="button" class="ghost" data-dstop-up title="Move up">↑</button>
+    <button type="button" class="ghost" data-dstop-remove title="Remove this stop">✕</button>
+  </div>`;
+}
+
+function buildDriveEditor(item) {
+  const box = $('itemForm').querySelector('[data-drive]');
+  const stops = item ? C.driveStops(item) : [];
+  box.innerHTML = `<div class="stops-head"><span class="legend-like">Stops along the way</span><span class="spacer"></span>
+      <button type="button" data-dstop-add>+ Stop</button></div>
+    <div id="driveRows">${stops.map(driveStopRowHtml).join('')}</div>
+    <p class="muted small" id="noDriveStops" ${stops.length ? 'hidden' : ''}>No stops. The drive goes straight from Start to Finish.</p>`;
+}
+
+/** The drive stops as shown in the editor, in order (rows without a place are ignored). */
+function readDriveStops() {
+  return [...document.querySelectorAll('#driveRows .dstop')].map(row => ({
+    id: row.dataset.id || '',
+    placeName: row.querySelector('.d-place').value.trim(),
+    cycling: row.querySelector('.d-cycling').checked,
+  })).filter(s => s.placeName);
+}
+
+$('itemForm').querySelector('[data-drive]').addEventListener('click', e => {
+  const rows = $('driveRows');
+  if (e.target.closest('[data-dstop-add]')) {
+    rows.insertAdjacentHTML('beforeend', driveStopRowHtml({}));
+    rows.lastElementChild.querySelector('.d-place').focus();
+  }
+  const up = e.target.closest('[data-dstop-up]');
+  if (up) {
+    const row = up.closest('.dstop');
+    if (row.previousElementSibling) rows.insertBefore(row, row.previousElementSibling);
+  }
+  const remove = e.target.closest('[data-dstop-remove]');
+  if (remove) remove.closest('.dstop').remove();
+  $('noDriveStops').hidden = !!rows.querySelector('.dstop');
+});
 
 // Cruise stops -----------------------------------------------------------
 
@@ -949,12 +1010,14 @@ $('itemForm').addEventListener('submit', async e => {
   const fields = itemEdit.itemId ? changedFields(itemEdit.initial, values) : values;
   const stops = values.category === 'Cruise' ? readStops() : null;
   const stopsChanged = stops !== null && JSON.stringify(stops) !== itemEdit.stops;
+  const drive = values.category === 'Drive' ? readDriveStops() : null;
+  const driveChanged = drive !== null && JSON.stringify(drive) !== itemEdit.driveStops;
   if (stops && stops.some(s => !s.arrival)) { showError(form, 'Every cruise stop needs an arrival date.'); return; }
   const btn = form.querySelector('button[type=submit]');
   btn.disabled = true;
   showError(form, '');
   try {
-    if (Object.keys(fields).length || stopsChanged) {
+    if (Object.keys(fields).length || stopsChanged || driveChanged) {
       // Keep times consistent even if only one of them was changed.
       if (fields.startDate || fields.endDate) { fields.startDate = values.startDate; fields.endDate = values.endDate; }
       await writeTrip(itemEdit.tripId, current => {
@@ -963,7 +1026,9 @@ $('itemForm').addEventListener('submit', async e => {
           throw new Error('This item has been deleted in the app.');
         }
         const r = C.upsertItem(current, itemEdit.itemId, fields, state.zone, C.nowWall(), state.providers);
-        return stopsChanged ? C.setCruiseStops(r.trip, r.itemId, stops, state.zone) : r.trip;
+        if (stopsChanged) return C.setCruiseStops(r.trip, r.itemId, stops, state.zone);
+        if (driveChanged) return C.setDriveStops(r.trip, r.itemId, drive, state.zone);
+        return r.trip;
       });
       toast(itemEdit.itemId ? 'Item saved' : 'Item added');
     }

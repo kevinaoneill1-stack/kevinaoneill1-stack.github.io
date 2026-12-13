@@ -15,12 +15,12 @@ export const DEFAULT_ZONE = 'Europe/Dublin';
 export const STATUSES = ['Planned', 'Confirmed', 'Completed', 'Cancelled'];
 
 export const CATEGORIES = [
-  ['Flight', '✈️'], ['Hotel', '🏨'], ['Cruise', '🚢'], ['Car Hire', '🚗'],
+  ['Flight', '✈️'], ['Hotel', '🏨'], ['Cruise', '🚢'], ['Car Hire', '🚗'], ['Drive', '🛣️'],
   ['Public Transport', '🚆'], ['Transfer', '🚐'], ['Taxi', '🚕'],
   ['Excursion', '🗺️'], ['Activity', '🚶'], ['Airport Lounge', '☕'],
   ['Restaurant', '🍽️'], ['Bar', '🍷'], ['Appointment', '📅'], ['Other', '📍'],
 ];
-export const ROUTE_CATEGORIES = new Set(['Flight', 'Public Transport', 'Transfer', 'Taxi', 'Car Hire', 'Cruise']);
+export const ROUTE_CATEGORIES = new Set(['Flight', 'Public Transport', 'Transfer', 'Taxi', 'Car Hire', 'Drive', 'Cruise']);
 export const RATINGS = ['Not Rated', 'Bad', 'Fair', 'Good', 'Excellent'];
 export const CURRENCIES = ['EUR', 'GBP', 'USD', 'CAD', 'AUD', 'CHF', 'JPY'];
 
@@ -129,6 +129,7 @@ export function parseRecord(data) {
 
 /** Cruise stops kept in an item's otherCostNotes (read only on the web). */
 export function cruiseStops(item, zone = DEFAULT_ZONE) {
+  if (item?.category === 'Drive') return []; // a drive's stops share this field
   const text = (item.otherCostNotes || '').trim();
   if (!text.startsWith('[')) return [];
   try {
@@ -219,7 +220,14 @@ export function upsertItem(trip, itemId, fields, zone = DEFAULT_ZONE, now = nowW
   for (const k of ['title', 'confirmationNumber', 'location', 'departureLocation', 'arrivalLocation', 'details', 'notes']) {
     if (k in fields) item[k] = str(fields[k]);
   }
-  if ('category' in fields && CATEGORIES.some(c => c[0] === fields.category)) item.category = fields.category;
+  if ('category' in fields && CATEGORIES.some(c => c[0] === fields.category)) {
+    // Cruise ports and drive stops share one stored field (as in the app):
+    // switching between them clears the stops of the other kind.
+    const was = item.category, to = fields.category;
+    if ((was === 'Drive') !== (to === 'Drive') && (was === 'Cruise' || was === 'Drive') &&
+      str(item.otherCostNotes).startsWith('[')) item.otherCostNotes = '';
+    item.category = to;
+  }
   if ('rating' in fields && RATINGS.includes(fields.rating)) item.rating = fields.rating;
   if ('isConfirmed' in fields) item.isConfirmed = !!fields.isConfirmed;
   if ('costAmount' in fields) item.costAmount = num(fields.costAmount);
@@ -421,6 +429,56 @@ export function expandedRows(trip, zone = DEFAULT_ZONE) {
     rows.push(...sub);
   }
   return rows;
+}
+
+// ------------------------------------------------------------------ drive stops
+
+/**
+ * A Drive item's stops between its From and To places, in driving order:
+ * [{id, placeName, notes, cycling}]. Kept in otherCostNotes as JSON, as the
+ * app does (Build 176+).
+ */
+export function driveStops(item) {
+  if (item?.category !== 'Drive') return [];
+  const text = (item.otherCostNotes || '').trim();
+  if (!text.startsWith('[')) return [];
+  try {
+    const list = JSON.parse(text);
+    return (Array.isArray(list) ? list : [])
+      .filter(s => s && typeof s === 'object' && str(s.placeName))
+      .map(s => ({ ...s, id: s.id || '', placeName: str(s.placeName), notes: s.notes || '', cycling: s.cycling === true }));
+  } catch { return []; }
+}
+
+/** Every place a drive passes through, in order: From, the stops, To, each with whether it is a cycling viewing stop. */
+export function driveRoute(item) {
+  return [
+    { place: str(item.departureLocation), cycling: false },
+    ...driveStops(item).map(s => ({ place: s.placeName, cycling: s.cycling })),
+    { place: str(item.arrivalLocation), cycling: false },
+  ].filter(p => p.place);
+}
+
+/** "Dublin → Kilkenny 🚲 → Cork", marking cycling viewing stops. */
+export function driveRouteText(item, arrow = ' → ', cyclingMark = ' 🚲') {
+  return driveRoute(item).map(p => p.cycling ? p.place + cyclingMark : p.place).join(arrow);
+}
+
+/** Returns a copy of `trip` with the drive's stops replaced by `stops` ([{id, placeName, cycling}]). */
+export function setDriveStops(trip, itemId, stops, zone = DEFAULT_ZONE, now = nowWall()) {
+  const t = structuredClone(trip);
+  const item = (t.items || []).find(i => (i.id || '').toUpperCase() === String(itemId).toUpperCase());
+  if (!item) throw new Error('This drive has been deleted.');
+  const before = new Map(driveStops(item).map(s => [String(s.id).toUpperCase(), s]));
+  const kept = stops.filter(s => str(s.placeName)).map(s => {
+    const old = before.get(String(s.id || '').toUpperCase()) || {};
+    const out = { ...old, id: old.id || s.id || newId(), placeName: str(s.placeName), notes: old.notes || '' };
+    if (s.cycling) out.cycling = true; else delete out.cycling;
+    return out;
+  });
+  item.otherCostNotes = kept.length ? JSON.stringify(kept) : '';
+  t.updatedAt = fromWall(now, zone);
+  return t;
 }
 
 // ------------------------------------------------------------------ cruise stops (write)

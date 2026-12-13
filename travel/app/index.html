@@ -18,8 +18,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<link rel="stylesheet" href="style.css?v=11">
-<script type="module" src="app.js?v=11"></script>
+<link rel="stylesheet" href="style.css?v=12">
+<script type="module" src="app.js?v=12"></script>
 </head>
 <body>
 <header class="topbar">
@@ -132,9 +132,10 @@
       <fieldset class="where">
         <legend>Where</legend>
         <div class="row route">
-          <label>From <input name="departureLocation"></label>
-          <label>To <input name="arrivalLocation"></label>
+          <label><span data-from-label>From</span> <input name="departureLocation"></label>
+          <label><span data-to-label>To</span> <input name="arrivalLocation"></label>
         </div>
+        <div class="drive" data-drive hidden></div>
         <label class="place">Location <input name="location"></label>
       </fieldset>
       <fieldset>
