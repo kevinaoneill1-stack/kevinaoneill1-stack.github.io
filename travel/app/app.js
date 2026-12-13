@@ -43,6 +43,7 @@ const state = {
   loaded: false,
   search: '',
   zone: loadZone(),
+  hideCosts: loadHideCosts(),
   unsub: [],
 };
 
@@ -52,6 +53,15 @@ function loadZone() {
     if (z && C.isValidZone(z)) return z;
   } catch { /* storage unavailable */ }
   return C.DEFAULT_ZONE;
+}
+
+/** Hide Costs: remembered in this browser only. */
+function loadHideCosts() {
+  try { return localStorage.getItem('travel.hideCosts') === '1'; } catch { return false; }
+}
+
+function applyHideCosts() {
+  document.body.classList.toggle('hide-costs', state.hideCosts);
 }
 
 const $ = id => document.getElementById(id);
@@ -333,12 +343,13 @@ function renderDetail() {
       <span>${n} night${n === 1 ? '' : 's'}</span>
       ${t.destination ? `<span>${esc(t.destination)}</span>` : ''}
       <span class="pill st-${esc(t.status)}">${esc(t.status || 'Planned')}</span>
-      ${budget ? `<span>${esc(budget)}</span>` : ''}
+      ${budget ? `<span class="cost">${esc(budget)}</span>` : ''}
     </div>
     ${t.summary ? `<p class="text-block">${esc(t.summary)}</p>` : ''}
     <div class="toolbar">
       <button class="primary" data-act="add-item">Add itinerary item</button>
       <button data-act="edit-trip">Edit trip</button>
+      <button class="ghost" data-act="toggle-costs" aria-pressed="${state.hideCosts}">${state.hideCosts ? 'Show costs' : 'Hide costs'}</button>
     </div>`;
 
   const tab = currentTab();
@@ -430,10 +441,12 @@ function readOnlySections(t) {
     const done = t.checklistItems.filter(c => c.isCompleted).length;
     parts.push(`<p><strong>Checklist:</strong> ${done} of ${t.checklistItems.length} done</p>`);
   }
-  if (t.otherCosts?.length) parts.push(`<p><strong>Other costs:</strong> ${t.otherCosts.length}</p>`);
+  if (t.otherCosts?.length) parts.push(`<p class="cost"><strong>Other costs:</strong> ${t.otherCosts.length}</p>`);
   if (t.documents?.length) parts.push(`<p><strong>Documents &amp; photos:</strong> ${t.documents.length}</p>`);
   if (!parts.length) return '';
-  return `<h2 class="section">More in this trip <span class="badge">view only – change these in the app</span></h2><div class="ro">${parts.join('')}</div>`;
+  // Only other costs here: the whole section hides with the costs.
+  const wrap = parts.length === 1 && t.otherCosts?.length ? ' class="cost"' : '';
+  return `<div${wrap}><h2 class="section">More in this trip <span class="badge">view only – change these in the app</span></h2><div class="ro">${parts.join('')}</div></div>`;
 }
 
 // ------------------------------------------------------------------ Family & Friends
@@ -638,6 +651,13 @@ $('detailPane').addEventListener('click', e => {
   const id = currentTripId();
   const act = b.dataset.act;
   if (act === 'edit-trip') openTrip(id);
+  if (act === 'toggle-costs') {
+    state.hideCosts = !state.hideCosts;
+    try { localStorage.setItem('travel.hideCosts', state.hideCosts ? '1' : '0'); } catch { /* ignore */ }
+    applyHideCosts();
+    b.textContent = state.hideCosts ? 'Show costs' : 'Hide costs';
+    b.setAttribute('aria-pressed', String(state.hideCosts));
+  }
   if (act === 'add-item') openItem(id, null);
   if (act === 'edit-item') openItem(id, b.dataset.id);
   if (act === 'share-all' || act === 'share-none') setItemsShared(id, act === 'share-all').catch(err => toast(friendly(err), 6000));
@@ -1121,4 +1141,5 @@ $('settingsForm').addEventListener('submit', e => {
   render();
 });
 
+applyHideCosts();
 $('currencies').innerHTML = C.CURRENCIES.map(c => `<option value="${c}">`).join('');

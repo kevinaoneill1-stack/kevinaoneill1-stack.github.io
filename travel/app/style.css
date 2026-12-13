@@ -380,3 +380,9 @@ dialog.medium { width: min(620px, calc(100vw - 24px)); }
   .item { grid-template-columns: 52px 24px minmax(0, 1fr); }
   .item .flags { grid-column: 3; justify-items: start; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
 }
+
+/* Hide costs (toggle on the trip page): costs are only hidden, so editing keeps them. */
+body.hide-costs .cost, body.hide-costs .averages, body.hide-costs table.summary .c-money { display: none !important; }
+body.hide-costs .x-pn { visibility: hidden; }
+.costs-hidden-only { display: none; }
+body.hide-costs .costs-hidden-only { display: inline; }
