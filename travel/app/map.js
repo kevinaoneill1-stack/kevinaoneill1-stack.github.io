@@ -7,7 +7,7 @@
 // Places are found in your saved Destinations first (as the app does), then
 // with Open-Meteo's place search; results are remembered in this browser.
 
-import * as C from './core.js?v=14';
+import * as C from './core.js?v=15';
 
 const CACHE_KEY = 'travel.geo.v2'; // v2: smarter address lookups
 try { localStorage.removeItem('travel.geo.v1'); } catch { /* ignore */ }

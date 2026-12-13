@@ -392,8 +392,10 @@ body.hide-costs .costs-hidden-only { display: inline; }
 .list-link { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-left: 4px solid transparent; text-decoration: none;
   color: inherit; border-bottom: 1px solid var(--line); font-weight: 650; }
 .list-link .t { flex: 1; }
-.list-link:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.list-link.selected { background: var(--sel); border-left-color: var(--accent); }
+/* Same background as the Not confirmed label on itinerary items. */
+.list-link { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.list-link:hover { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.list-link.selected { background: color-mix(in srgb, var(--warn) 18%, transparent); border-left-color: var(--accent); }
 .tag.warn { color: var(--warn); } .tag.ok { color: var(--ok); }
 h2.uc-trip a { color: inherit; text-decoration: none; }
 h2.uc-trip a:hover { text-decoration: underline; }

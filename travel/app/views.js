@@ -2,7 +2,7 @@
 // (summary_pages.dart). This is your private site, so costs and confirmation
 // numbers are shown.
 
-import * as C from './core.js?v=14';
+import * as C from './core.js?v=15';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
