@@ -416,7 +416,9 @@ export function expandedRows(trip, zone = DEFAULT_ZONE) {
     for (const s of cruiseStops(item, zone)) {
       const sea = isAtSea(s.placeName);
       const arrival = s.arrivalAllDay ? 'All Day' : fmtTime(s.arrival);
-      const departure = s.departureAllDay ? '' : ` – ${fmtTime(s.departure)}`;
+      // A stay past midnight says so ("12:00 – 19:00 +1"), or it reads as the same day.
+      const later = nights(s.arrival, s.departure);
+      const departure = s.departureAllDay ? '' : ` – ${fmtTime(s.departure)}${later ? ` +${later}` : ''}`;
       sub.push({ date: s.arrival, time: sea ? '' : arrival + departure, type: sea ? 'At Sea' : 'Port',
         title: sea ? 'At Sea' : s.placeName, sub: true });
     }
@@ -429,6 +431,73 @@ export function expandedRows(trip, zone = DEFAULT_ZONE) {
     rows.push(...sub);
   }
   return rows;
+}
+
+// ------------------------------------------------------------------ trip check
+
+const NEEDS_ROUTE = new Set(['Flight', 'Public Transport', 'Transfer', 'Taxi', 'Drive']);
+
+/** The day `n` days after the wall day `day` ("YYYY-MM-DD"). */
+const dayAfter = (day, n = 1) => new Date(wallMs(day) + n * 86400000).toISOString().slice(0, 10);
+
+/** Days as short ranges: ["2027-03-03"] -> "3 Mar", three in a row -> "3 Mar – 5 Mar". */
+function dayRuns(days) {
+  const runs = [];
+  for (const d of days) {
+    const last = runs[runs.length - 1];
+    if (last && dayAfter(last[1]) === d) last[1] = d; else runs.push([d, d]);
+  }
+  return runs.map(([a, b]) => (a === b ? fmtShort(a) : `${fmtShort(a)} – ${fmtShort(b)}`));
+}
+
+/**
+ * Likely gaps in a trip, for you to look at: nights with nowhere booked,
+ * journeys missing a place, items outside the trip dates and cruise days with
+ * no port or sea day. Nothing is changed. Returns [{text, itemId?}].
+ */
+export function tripChecks(trip, zone = DEFAULT_ZONE) {
+  const items = sortedItems(trip);
+  const out = [];
+  const span = i => [wallDay(toWall(i.startDate, zone)), wallDay(toWall(i.endDate ?? i.startDate, zone))];
+  const [first, last] = span(trip);
+  if (!first || !last) return out;
+
+  // Nights: only for trips that have somewhere booked, as others may be at your own place.
+  if (items.some(isNightlyStay)) {
+    // A stay, or a journey through the night. Long activities (a spa pass) do not count.
+    const covers = items.filter(i => isNightlyStay(i) || (NEEDS_ROUTE.has(i.category))).map(span);
+    const free = [];
+    for (let d = first; d < last && free.length < 400; d = dayAfter(d)) {
+      if (!covers.some(([a, b]) => a <= d && d < b)) free.push(d);
+    }
+    for (const run of dayRuns(free)) {
+      out.push({ text: `Nowhere to stay booked for ${run.includes('–') ? 'the nights of' : 'the night of'} ${run}.` });
+    }
+  }
+
+  for (const i of items) {
+    const name = i.title || i.category;
+    const [a, b] = span(i);
+    if (a < first || b > last) {
+      out.push({ text: `${name} (${a === b ? fmtShort(a) : `${fmtShort(a)} – ${fmtShort(b)}`}) is outside the trip dates.`, itemId: i.id });
+    }
+    if (NEEDS_ROUTE.has(i.category)) {
+      const from = str(i.departureLocation), to = str(i.arrivalLocation);
+      if (!from || !to) out.push({ text: `${name} (${fmtShort(a)}) has no ${!from && !to ? 'From or To' : !from ? 'From' : 'To'} place.`, itemId: i.id });
+    }
+    if (i.category === 'Cruise') {
+      const stops = cruiseStops(i, zone).filter(s => s.arrival);
+      if (stops.length > 1) {
+        const empty = [];
+        const end = wallDay(stops[stops.length - 1].arrival);
+        for (let d = wallDay(stops[0].arrival); d < end && empty.length < 400; d = dayAfter(d)) {
+          if (!stops.some(s => wallDay(s.arrival) <= d && d <= wallDay(s.departure))) empty.push(d);
+        }
+        if (empty.length) out.push({ text: `${name}: no port or sea day for ${dayRuns(empty).join(', ')}.`, itemId: i.id });
+      }
+    }
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ drive stops

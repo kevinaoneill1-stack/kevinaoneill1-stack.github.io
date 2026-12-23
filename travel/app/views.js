@@ -2,7 +2,7 @@
 // (summary_pages.dart). This is your private site, so costs and confirmation
 // numbers are shown.
 
-import * as C from './core.js?v=15';
+import * as C from './core.js?v=16';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -58,7 +58,7 @@ export function summaryHtml(trip, zone) {
       <td class="c-date">${first ? esc(shortDay(w)) : ''}</td>
       <td class="c-time num">${esc(C.fmtTime(w))}</td>
       <td class="c-type"><span aria-hidden="true">${C.categoryIcon(i.category)}</span> ${esc(i.category)}</td>
-      <td class="c-title">${esc(C.parseNumberedTitle(i.title).title || i.category)}</td>
+      <td class="c-title"><button type="button" class="row-open">${esc(C.parseNumberedTitle(i.title).title || i.category)}</button></td>
       <td class="c-prov">${esc(i.providerName || '')}</td>
       <td class="c-conf">${esc(i.confirmationNumber || '')}</td>
       <td class="c-money num">${esc(cost)}</td>
@@ -67,7 +67,7 @@ export function summaryHtml(trip, zone) {
   }).join('');
   return `<div class="table-wrap"><table class="summary">
     <thead><tr><th></th><th>Date</th><th>Time</th><th>Type</th><th>Title</th><th>Provider</th>
-      <th>Confirmation</th><th class="num">Cost</th><th class="num">Per night</th></tr></thead>
+      <th>Confirmation</th><th class="num c-money">Cost</th><th class="num c-money">Per night</th></tr></thead>
     <tbody>${rows}</tbody></table></div>${averages(trip, zone)}
     <p class="muted small">Click a row to edit the item.</p>`;
 }
@@ -96,7 +96,7 @@ export function expandedHtml(trip, zone) {
       <span class="x-date">${first ? esc(shortDay(r.date)) : ''}</span>
       <span class="x-time">${esc(r.time)}</span>
       <span class="x-type"><span aria-hidden="true">${icon}</span> ${esc(r.type)}</span>
-      <span class="x-title">${esc(r.title)}</span>
+      <span class="x-title">${r.item ? `<button type="button" class="row-open">${esc(r.title)}</button>` : esc(r.title)}</span>
       <span class="x-pn">${pn === null ? '' : `${esc(money(pn, r.item.currencyCode))}<small> / night</small>`}</span>
     </div>`;
   }).join('');

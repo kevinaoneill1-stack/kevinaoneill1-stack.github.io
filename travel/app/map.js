@@ -7,7 +7,7 @@
 // Places are found in your saved Destinations first (as the app does), then
 // with Open-Meteo's place search; results are remembered in this browser.
 
-import * as C from './core.js?v=15';
+import * as C from './core.js?v=16';
 
 const CACHE_KEY = 'travel.geo.v2'; // v2: smarter address lookups
 try { localStorage.removeItem('travel.geo.v1'); } catch { /* ignore */ }
@@ -210,7 +210,10 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
       if (from && to && from.join() !== to.join()) points = i.category === 'Flight' ? arc(from, to) : [from, to];
       pin(from, color, icon, i.departureLocation, s);
       pin(to, color, icon, i.arrivalLocation, e);
-      pin(await find(i.location), color, icon, i.location, s, e);
+      // A journey's Location is a detail such as "DUB T2": only used when it has no From or To.
+      if (!String(i.departureLocation || '').trim() && !String(i.arrivalLocation || '').trim() || !JOURNEYS.has(i.category)) {
+        pin(await find(i.location), color, icon, i.location, s, e);
+      }
     }
     if (points.length >= 2) {
       const st = status(i);
@@ -227,7 +230,7 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
   const all = [...pins.values()].map(p => p.at);
   el.innerHTML = '';
   const width = el.clientWidth || 600;
-  // Never zoom out past one world width (that would show the world twice).
+  // Normally no further out than one world width; fitAll goes further for a trip too tall for that.
   const minZoom = Math.max(1, Math.ceil(Math.log2(width / 256)));
   const map = L.map(el, {
     worldCopyJump: false, minZoom, maxBounds: [[-85, -200], [85, 200]], maxBoundsViscosity: 1, zoomSnap: 0.25,
@@ -255,7 +258,13 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
   const fitAll = () => {
     // Keep the trip clear of the key (bottom left) and the button (top right).
     const keyH = keyEl ? keyEl.offsetHeight + 24 : 40;
-    if (all.length >= 2) map.fitBounds(L.latLngBounds(all), { paddingTopLeft: [36, 48], paddingBottomRight: [70, keyH], maxZoom: 10 });
+    if (all.length >= 2) {
+      const bounds = L.latLngBounds(all);
+      map.setMinZoom(0);
+      const fits = map.getBoundsZoom(bounds, false, L.point(36 + 70, 48 + keyH));
+      map.setMinZoom(Math.min(minZoom, fits));
+      map.fitBounds(bounds, { paddingTopLeft: [36, 48], paddingBottomRight: [70, keyH], maxZoom: 10 });
+    }
     else if (all.length === 1) map.setView(all[0], 6);
     else map.setView([30, 0], minZoom);
   };
