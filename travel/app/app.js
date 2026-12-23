@@ -13,9 +13,9 @@ import {
   getFirestore, collection, query, where, onSnapshot, doc, runTransaction, deleteDoc, setDoc,
   serverTimestamp, arrayUnion, deleteField,
 } from 'firebase/firestore';
-import * as C from './core.js?v=15';
-import { summaryHtml, expandedHtml } from './views.js?v=15';
-import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=15';
+import * as C from './core.js?v=16';
+import { summaryHtml, expandedHtml } from './views.js?v=16';
+import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=16';
 
 // The app's own web configuration (lib/firebase_options.dart). These values
 // identify the project; access to data is protected by sign-in and the
@@ -46,6 +46,7 @@ const state = {
   zone: loadZone(),
   hideCosts: loadHideCosts(),
   costsPasscodeHash: null, // salted SHA-256 of the costs passcode, kept in your account
+  checkOpen: false,       // the trip check list is unfolded
   unsub: [],
 };
 
@@ -119,6 +120,11 @@ onAuthStateChanged(auth, user => {
   state.loaded = false;
   if (!user) {
     $('who').textContent = '';
+    // Leave nothing of your trips on the page after signing out.
+    for (const d of document.querySelectorAll('dialog[open]')) d.close();
+    $('tripList').innerHTML = '';
+    setPane('');
+    document.title = 'Travel – Sign in';
     show('signin');
     return;
   }
@@ -296,7 +302,19 @@ function currentTab() {
   const m = /^#\/trip\/[^/]+\/(\w+)/.exec(location.hash);
   return m && TABS.some(t => t[0] === m[1]) ? m[1] : 'itinerary';
 }
-window.addEventListener('hashchange', () => render());
+
+/** The page on screen: the trips list, a trip (any of its tabs) or Not confirmed. */
+const pageKey = () => currentTripId() || (unconfirmedRoute() ? 'unconfirmed' : 'list');
+let page = pageKey();
+let listScroll = 0; // on a phone the list is its own page: go back to where you were
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+window.addEventListener('hashchange', () => {
+  const next = pageKey();
+  if (page === 'list') listScroll = window.scrollY;
+  render();
+  if (next !== page) window.scrollTo(0, next === 'list' ? listScroll : 0);
+  page = next;
+});
 
 // ------------------------------------------------------------------ rendering
 
@@ -361,21 +379,50 @@ function renderList() {
   el.innerHTML = html;
 }
 
-function renderDetail() {
+/**
+ * Shows `html` in the detail pane. Nothing is touched when it is already
+ * showing, and keyboard focus stays on the same button when it changes.
+ */
+let paneHtml = null;
+function setPane(html, force = false) {
+  const pane = $('detailPane');
+  delete pane.dataset.map;
+  if (html === paneHtml && !force) return;
+  const at = pane.contains(document.activeElement) ? document.activeElement : null;
+  const key = at && focusKey(at);
+  paneHtml = html;
+  pane.innerHTML = html;
+  if (key) pane.querySelector(key)?.focus({ preventScroll: true });
+}
+
+/** A selector that finds the same control again after a redraw, or null. */
+function focusKey(el) {
+  const q = v => CSS.escape(v);
+  if (el.dataset.shareItem) return `[data-share-item="${q(el.dataset.shareItem)}"]`;
+  if (el.dataset.share) return `[data-share="${q(el.dataset.share)}"]`;
+  if (el.matches('.row-open')) return `[data-id="${q(el.closest('[data-id]').dataset.id)}"] .row-open`;
+  if (el.dataset.id) return `[data-act="${q(el.dataset.act)}"][data-id="${q(el.dataset.id)}"]`;
+  if (el.dataset.act) return `[data-act="${q(el.dataset.act)}"]`;
+  if (el.getAttribute('href')) return `a[href="${q(el.getAttribute('href'))}"]`;
+  return null;
+}
+
+function renderDetail(force = false) {
   const pane = $('detailPane');
   const id = currentTripId();
   const unconfirmed = unconfirmedRoute();
   $('app').classList.toggle('show-detail', !!id || !!unconfirmed);
-  if (unconfirmed) { pane.innerHTML = unconfirmedHtml(unconfirmed.all); delete pane.dataset.map; return; }
+  const t = id ? state.trips.get(id) : null;
+  document.title = `${unconfirmed ? 'Not confirmed' : t ? t.title || 'Untitled trip' : 'My Trips'} – Travel`;
+  if (unconfirmed) { setPane(unconfirmedHtml(unconfirmed.all)); return; }
   if (!id) {
-    pane.innerHTML = `<p class="empty">${state.loaded && state.trips.size ? 'Choose a trip to see its itinerary.' : ''}</p>`;
+    setPane(`<p class="empty">${state.loaded && state.trips.size ? 'Choose a trip to see its itinerary.' : ''}</p>`);
     return;
   }
-  const t = state.trips.get(id);
   if (!t) {
-    pane.innerHTML = state.loaded
+    setPane(state.loaded
       ? '<p class="empty">This trip is not available. It may have been deleted. <a href="#/">Back to trips</a></p>'
-      : '<p class="empty">Loading…</p>';
+      : '<p class="empty">Loading…</p>');
     return;
   }
   const s = wall(t.startDate), e = wall(t.endDate);
@@ -397,31 +444,31 @@ function renderDetail() {
       <button class="primary" data-act="add-item">Add itinerary item</button>
       <button data-act="edit-trip">Edit trip</button>
       <button class="ghost" data-act="toggle-costs" aria-pressed="${state.hideCosts}">${state.hideCosts ? 'Show costs' : 'Hide costs'}</button>
+      <button class="ghost print-btn" data-act="print" title="Print this page or save it as a PDF">Print</button>
     </div>`;
 
   const tab = currentTab();
   const enc = encodeURIComponent(t.id);
   html += `<nav class="tabs">${TABS.map(([k, label]) =>
-    `<a href="#/trip/${enc}/${k}" class="${k === tab ? 'on' : ''}">${label}</a>`).join('')}</nav>`;
+    `<a href="#/trip/${enc}/${k}" ${k === tab ? 'class="on" aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
 
-  if (tab === 'summary') { pane.innerHTML = html + summaryHtml(t, state.zone); delete pane.dataset.map; return; }
-  if (tab === 'expanded') { pane.innerHTML = html + expandedHtml(t, state.zone); delete pane.dataset.map; return; }
-  if (tab === 'sharing') { pane.innerHTML = html + sharingHtml(t); delete pane.dataset.map; return; }
+  if (tab === 'summary') { setPane(html + summaryHtml(t, state.zone)); return; }
+  if (tab === 'expanded') { setPane(html + expandedHtml(t, state.zone)); return; }
+  if (tab === 'sharing') { setPane(html + sharingHtml(t), force); return; }
   if (tab === 'map') {
     // Redraw only when the trip changed, so the map does not jump while you look at it.
     const key = `${t.id}|${t.updatedAt}|${(t.items || []).length}|${state.zone}|${state.destinations.length}|${!!state.destinationsLoaded}`;
     if (pane.dataset.map === key && $('tripMap')) return;
     // Wait for your saved Destinations, so places are not looked up by name first.
     if (!state.destinationsLoaded) {
-      pane.innerHTML = html + '<p class="muted">Loading the map…</p>';
-      delete pane.dataset.map;
+      setPane(html + '<p class="muted">Loading the map…</p>');
       return;
     }
-    pane.dataset.map = key;
-    pane.innerHTML = html + `<div id="tripMap" class="trip-map"></div>
+    setPane(html + `<div id="tripMap" class="trip-map"></div>
       <div class="map-missing" id="mapNote" hidden></div>
       <h2 class="section">Places <span class="badge">click one to zoom in</span></h2>
-      <div id="mapPlaces"><p class="muted small">Finding places…</p></div>`;
+      <div id="mapPlaces"><p class="muted small">Finding places…</p></div>`, true);
+    pane.dataset.map = key;
     renderTripMap($('tripMap'), t, state.zone, state.destinations, $('mapPlaces')).then(missing => {
       const note = $('mapNote');
       if (note && missing.length) {
@@ -432,22 +479,45 @@ function renderDetail() {
     });
     return;
   }
-  delete pane.dataset.map;
 
-  html += `<h2 class="section">Itinerary <span class="badge">${(t.items || []).length} item${(t.items || []).length === 1 ? '' : 's'}</span></h2>`;
   const items = C.sortedItems(t);
+  const today = C.wallDay(C.nowWall());
+  const first = C.wallDay(s), last = C.wallDay(e);
+  const onTrip = first <= today && today <= last;
+  // Where "Go to today" goes: today, or the next day with something on it.
+  const next = onTrip ? items.map(i => C.wallDay(wall(i.startDate))).find(d => d >= today) : null;
+  html += tripCheckHtml(t, today);
+  html += `<h2 class="section first">Itinerary <span class="badge">${items.length} item${items.length === 1 ? '' : 's'}</span>
+    ${next ? '<button class="ghost go-today" data-act="go-today">Go to today</button>' : ''}</h2>`;
   if (!items.length) html += '<p class="muted">No itinerary items yet.</p>';
   let lastDay = '';
   for (const it of items) {
     const is = wall(it.startDate);
     const day = C.wallDay(is);
-    if (day !== lastDay) { html += `<div class="day">${esc(C.fmtDay(is))}</div>`; lastDay = day; }
+    if (day !== lastDay) {
+      const no = day >= first && day <= last ? `<span class="day-no">Day ${C.nights(first, day) + 1}</span>` : '';
+      html += `<div class="day${onTrip && day < today ? ' past' : ''}"${day === next ? ' id="today"' : ''}>${esc(C.fmtDay(is))}${no}${
+        day === today ? '<span class="tag now">Today</span>' : ''}</div>`;
+      lastDay = day;
+    }
     html += itemRowHtml(t, it);
   }
 
   if (t.notes) html += `<h2 class="section">Notes</h2><p class="text-block">${esc(t.notes)}</p>`;
   html += readOnlySections(t);
-  pane.innerHTML = html;
+  setPane(html);
+}
+
+/** "Trip check": likely gaps in a trip still to come or under way. Folded until you open it. */
+function tripCheckHtml(t, today) {
+  if (t.status === 'Cancelled' || t.status === 'Completed' || C.wallDay(wall(t.endDate)) < today) return '';
+  const checks = C.tripChecks(t, state.zone);
+  if (!checks.length) return '';
+  return `<details class="check-box" id="tripCheck"${state.checkOpen ? ' open' : ''}>
+    <summary>Trip check <span class="tag warn">${checks.length} to look at</span></summary>
+    <ul>${checks.map(c => `<li>${esc(c.text)}${c.itemId
+      ? ` <button class="link" data-act="edit-item" data-id="${esc(c.itemId)}">Edit<span class="sr"> ${esc(c.text)}</span></button>` : ''}</li>`).join('')}</ul>
+  </details>`;
 }
 
 /** One itinerary row, as on the Itinerary tab. `opts.tripId` makes it open that trip's item; `opts.showDay` puts the day in the time column. */
@@ -464,7 +534,8 @@ function itemRowHtml(t, it, opts = {}) {
   const sub = t.subTrips?.find(st => st.id === it.subTripID);
   const stops = it.category === 'Cruise' ? C.cruiseStops(it, state.zone).filter(s => !C.isAtSea(s.placeName)).length : 0;
   const driveStopCount = it.category === 'Drive' ? C.driveStops(it).length : 0;
-  const extra = [it.providerName, stops ? `${stops} port${stops === 1 ? '' : 's'}` : '',
+  const nights = C.isNightlyStay(it) ? C.itemNights(it, state.zone) : 0;
+  const extra = [it.providerName, nights ? `${nights} night${nights === 1 ? '' : 's'}` : '', stops ? `${stops} port${stops === 1 ? '' : 's'}` : '',
     driveStopCount ? `${driveStopCount} stop${driveStopCount === 1 ? '' : 's'}` : ''].filter(Boolean).map(esc);
   const subTrip = sub ? `<span class="tag">${esc(sub.number ? `${sub.number} ${sub.title}` : sub.title)}</span>` : '';
   const trip = opts.tripId ? ` data-trip="${esc(opts.tripId)}"` : '';
@@ -474,7 +545,7 @@ function itemRowHtml(t, it, opts = {}) {
       <span class="body">
         <span class="title">${esc(it.title || it.category)}</span>
         ${where ? `<span class="where">${where}</span>` : ''}
-        ${extra.length || subTrip ? `<span class="extra">${extra.join(' · ')}${subTrip}</span>` : ''}
+        ${extra.length || subTrip ? `<span class="extra">${extra.length ? `<span>${extra.join(' · ')}</span>` : ''}${subTrip}</span>` : ''}
       </span>
       <span class="flags">
         <span class="state ${it.isConfirmed ? 'ok' : 'no'}">${it.isConfirmed ? 'Confirmed' : 'Not confirmed'}</span>
@@ -662,7 +733,7 @@ async function shareChange(input) {
     }
   } catch (err) {
     toast(friendly(err), 6000);
-    render();
+    renderDetail(true); // put the switch back
   }
 }
 
@@ -745,12 +816,18 @@ $('detailPane').addEventListener('click', e => {
       openCostsPass('enter', () => setHideCosts(false));
     }
   }
+  if (act === 'print') window.print();
+  if (act === 'go-today') $('today')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   if (act === 'add-item') openItem(id, null);
   if (act === 'edit-item') openItem(b.dataset.trip || id, b.dataset.id);
   if (act === 'share-all' || act === 'share-none') setItemsShared(id, act === 'share-all').catch(err => toast(friendly(err), 6000));
   if (act.startsWith('link-')) linkAction(act);
   if (act.startsWith('trip-link-')) tripLinkAction(act);
 });
+
+$('detailPane').addEventListener('toggle', e => {
+  if (e.target.id === 'tripCheck') state.checkOpen = e.target.open;
+}, true);
 
 $('detailPane').addEventListener('change', e => {
   const input = e.target.closest('[data-share], [data-share-item]');
@@ -787,7 +864,37 @@ function changedFields(initial, current) {
 }
 
 function wireDialog(dialog) {
-  for (const b of dialog.querySelectorAll('[data-cancel]')) b.addEventListener('click', () => dialog.close());
+  for (const b of dialog.querySelectorAll('[data-cancel]')) b.addEventListener('click', () => { if (mayClose(dialog)) dialog.close(); });
+  dialog.addEventListener('cancel', e => { if (e.target === dialog && !mayClose(dialog)) e.preventDefault(); }); // Escape
+}
+
+/** Whether an editor is open with changes that are not saved yet. */
+function unsaved(dialog) {
+  if (!dialog.open) return false;
+  if (dialog.id === 'tripDialog') return !!tripEdit && Object.keys(changedFields(tripEdit.initial, formValues($('tripForm')))).length > 0;
+  if (dialog.id !== 'itemDialog' || !itemEdit) return false;
+  return Object.keys(changedFields(itemEdit.initial, formValues($('itemForm')))).length > 0 ||
+    JSON.stringify(readStops()) !== itemEdit.stops || JSON.stringify(readDriveStops()) !== itemEdit.driveStops;
+}
+const mayClose = dialog => !unsaved(dialog) || confirm('Discard your changes?');
+window.addEventListener('beforeunload', e => { if (unsaved($('tripDialog')) || unsaved($('itemDialog'))) e.preventDefault(); });
+
+/**
+ * Keeps the end after the start as the start changes. A new trip or item keeps
+ * its length; on an existing one the end only moves when it would be before
+ * the start. Worked out from the values when you began, so half-typed dates do no harm.
+ */
+function linkDates(form, isNew) {
+  let base = null;
+  const ms = v => Date.parse(`${v}:00Z`);
+  const begin = () => { base = { start: form.startDate.value, end: form.endDate.value }; };
+  form.startDate.addEventListener('focus', begin);
+  form.startDate.addEventListener('input', () => {
+    const start = form.startDate.value;
+    if (!base?.start || !base.end || !start || start < '1900') return;
+    const length = Math.max(0, ms(base.end) - ms(base.start));
+    form.endDate.value = isNew() || base.end < start ? new Date(ms(start) + length).toISOString().slice(0, 16) : base.end;
+  });
 }
 for (const d of ['tripDialog', 'itemDialog', 'settingsDialog', 'costsPassDialog']) wireDialog($(d));
 
@@ -835,6 +942,8 @@ function updateTripNights() {
   const n = C.nights(a, b);
   el.textContent = `${n} night${n === 1 ? '' : 's'} · ${C.fmtDate(a)} – ${C.fmtDate(b)}`;
 }
+linkDates($('tripForm'), () => !tripEdit?.id);
+linkDates($('itemForm'), () => !itemEdit?.itemId);
 $('tripForm').startDate.addEventListener('input', updateTripNights);
 $('tripForm').endDate.addEventListener('input', updateTripNights);
 
@@ -851,6 +960,7 @@ $('tripForm').addEventListener('submit', async e => {
   e.preventDefault();
   const form = e.currentTarget;
   const values = formValues(form);
+  if (values.endDate < values.startDate) { showError(form, 'The end is before the start.'); return; }
   const btn = form.querySelector('button[type=submit]');
   btn.disabled = true;
   showError(form, '');
@@ -893,6 +1003,12 @@ $('tripForm').querySelector('[data-delete]').addEventListener('click', async () 
     $('tripDialog').close();
     location.hash = '#/';
     toast('Trip deleted');
+    // The trip's own Family & Friends link must stop working too.
+    if (t.followCode) {
+      await deleteDoc(doc(db, 'follow', t.followCode)).catch(() => {
+        if (t.followLinkOn) toast('Trip deleted, but its Family & Friends link could not be removed. Open the Travel app to update it.', 9000);
+      });
+    }
   } catch (err) {
     showError($('tripForm'), friendly(err));
   }
@@ -1082,7 +1198,7 @@ $('itemForm').querySelector('[data-cruise]').addEventListener('click', e => {
     remove.closest('.stop').remove();
     $('noStops').hidden = !!document.querySelector('#stopRows .stop');
   }
-  if (open) {
+  if (open && mayClose($('itemDialog'))) {
     const { tripId } = itemEdit;
     $('itemDialog').close();
     openItem(tripId, open.dataset.openItem);
@@ -1099,7 +1215,7 @@ $('itemForm').category.addEventListener('change', updateItemFields);
 function defaultItemStart(t) {
   const now = C.nowWall();
   const tripStart = wall(t.startDate);
-  if (now < tripStart) return tripStart;
+  if (now < tripStart || C.wallDay(now) > C.wallDay(wall(t.endDate))) return tripStart; // not under way
   const n = new Date();
   n.setMinutes(0, 0, 0);
   n.setHours(n.getHours() + 1);
@@ -1119,6 +1235,7 @@ $('itemForm').addEventListener('submit', async e => {
   const stopsChanged = stops !== null && JSON.stringify(stops) !== itemEdit.stops;
   const drive = values.category === 'Drive' ? readDriveStops() : null;
   const driveChanged = drive !== null && JSON.stringify(drive) !== itemEdit.driveStops;
+  if (values.endDate < values.startDate) { showError(form, 'The end is before the start.'); return; }
   if (stops && stops.some(s => !s.arrival)) { showError(form, 'Every cruise stop needs an arrival date.'); return; }
   const btn = form.querySelector('button[type=submit]');
   btn.disabled = true;
@@ -1163,6 +1280,13 @@ $('itemForm').querySelector('[data-delete]').addEventListener('click', async () 
   } catch (err) {
     showError($('itemForm'), friendly(err));
   }
+});
+
+// The list may have been redrawn while the editor was open: go back to the same item.
+$('itemDialog').addEventListener('close', () => {
+  if (document.activeElement && document.activeElement !== document.body) return;
+  const row = itemEdit?.itemId && $('detailPane').querySelector(`[data-id="${CSS.escape(itemEdit.itemId)}"]`);
+  (row?.querySelector('.row-open') || row)?.focus({ preventScroll: true });
 });
 
 // Settings --------------------------------------------------------------
