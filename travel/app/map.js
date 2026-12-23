@@ -7,7 +7,8 @@
 // Places are found in your saved Destinations first (as the app does), then
 // with Open-Meteo's place search; results are remembered in this browser.
 
-import * as C from './core.js?v=16';
+import * as C from './core.js?v=17';
+import { icon } from './icons.js?v=17';
 
 const CACHE_KEY = 'travel.geo.v2'; // v2: smarter address lookups
 try { localStorage.removeItem('travel.geo.v1'); } catch { /* ignore */ }
@@ -160,10 +161,10 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
   let cruiseNo = 0, drives = 0, cycling = false;
 
   const status = i => (Date.parse(i.endDate) <= now ? 'done' : Date.parse(i.startDate) <= now ? 'now' : 'future');
-  const pin = (at, color, icon, place, from, to) => {
+  const pin = (at, color, pic, place, from, to) => {
     if (!at) return;
     const k = at.join(',');
-    if (!pins.has(k)) pins.set(k, { at, color, icon, place: String(place || '').trim(), dates: [], first: from });
+    if (!pins.has(k)) pins.set(k, { at, color, icon: pic, place: String(place || '').trim(), dates: [], first: from });
     const label = dayRange(from, to);
     if (!pins.get(k).dates.includes(label)) pins.get(k).dates.push(label);
   };
@@ -176,7 +177,7 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
   for (const i of items) {
     const color = i.category === 'Cruise' ? CRUISE_COLORS[cruiseNo++ % CRUISE_COLORS.length]
       : i.category === 'Drive' ? DRIVE_COLOR : (COLORS[i.category] || '#f2db94');
-    const icon = C.categoryIcon(i.category);
+    const pic = icon(i.category);
     const s = C.toWall(i.startDate, zone), e = C.toWall(i.endDate, zone);
     let points = [];
     const ports = [];
@@ -196,23 +197,23 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
         const at = await find(p.place);
         if (!at) continue;
         if (p.cycling) cycling = true;
-        pin(at, color, p.cycling ? '🚲' : icon, p.place, n === route.length - 1 ? e : s);
-        if (p.cycling) pins.get(at.join(',')).icon = '🚲';
+        pin(at, color, p.cycling ? icon('Cycling') : pic, p.place, n === route.length - 1 ? e : s);
+        if (p.cycling) pins.get(at.join(',')).icon = icon('Cycling');
         if (!points.length || points[points.length - 1].join() !== at.join()) points.push(at);
       }
       if (points.length >= 2) points = (await roadRoute(points)) || points;
     } else if (placed.length >= 2) {
       points = placed.map(p => p.at);
-      for (const p of placed) pin(p.at, color, icon, p.stop.placeName, p.stop.arrival, p.stop.arrivalAllDay ? null : p.stop.departure);
+      for (const p of placed) pin(p.at, color, pic, p.stop.placeName, p.stop.arrival, p.stop.arrivalAllDay ? null : p.stop.departure);
     } else {
       const from = JOURNEYS.has(i.category) ? await find(i.departureLocation) : null;
       const to = JOURNEYS.has(i.category) ? await find(i.arrivalLocation) : null;
       if (from && to && from.join() !== to.join()) points = i.category === 'Flight' ? arc(from, to) : [from, to];
-      pin(from, color, icon, i.departureLocation, s);
-      pin(to, color, icon, i.arrivalLocation, e);
+      pin(from, color, pic, i.departureLocation, s);
+      pin(to, color, pic, i.arrivalLocation, e);
       // A journey's Location is a detail such as "DUB T2": only used when it has no From or To.
       if (!String(i.departureLocation || '').trim() && !String(i.arrivalLocation || '').trim() || !JOURNEYS.has(i.category)) {
-        pin(await find(i.location), color, icon, i.location, s, e);
+        pin(await find(i.location), color, pic, i.location, s, e);
       }
     }
     if (points.length >= 2) {
@@ -250,7 +251,7 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
     }).addTo(map);
     const label = p.dates.length <= 2 ? p.dates.join(' / ') : `${p.dates.slice(0, 2).join(' / ')} +${p.dates.length - 2}`;
     marker.bindTooltip(esc(label), { permanent: true, direction: 'right', offset: [11, 0], className: 'pin-date' });
-    marker.bindPopup(`<strong>${esc(p.place)}</strong><br>${esc(p.dates.join(' · '))}`);
+    marker.bindPopup(`<strong>${esc(p.place)}</strong><br>${esc(p.dates.join(', '))}`);
     markers.push({ marker, p });
   }
 
@@ -308,7 +309,7 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
         ${cruises ? `<span>${cruiseSwatch}</span>` : ''}
         <span><i style="background:${COLORS['Public Transport']}"></i>Transport</span>
         ${drives ? `<span><i style="background:${DRIVE_COLOR}"></i>Drives</span>` : ''}
-        ${cycling ? '<span>🚲 Cycling viewing stop</span>' : ''}
+        ${cycling ? `<span>${icon('Cycling')} Cycling viewing stop</span>` : ''}
         <span class="faint">Dashed = still to come</span>`;
       return d;
     },
@@ -323,7 +324,7 @@ export async function renderTripMap(el, trip, zone, destinations, listEl = null)
     const places = [...markers].sort((a, b) => String(a.p.first).localeCompare(String(b.p.first)));
     listEl.innerHTML = places.length ? `<ol class="places">${places.map(({ p }, n) =>
       `<li><button type="button" data-place="${n}"><span class="dot-c" style="background:${p.color}">${p.icon}</span>
-        <span class="pl">${esc(p.place || 'Place')}</span><span class="pd">${esc(p.dates.join(' · '))}</span></button></li>`).join('')}</ol>` : '';
+        <span class="pl">${esc(p.place || 'Place')}</span><span class="pd">${esc(p.dates.join(', '))}</span></button></li>`).join('')}</ol>` : '';
     listEl.onclick = e => {
       const b = e.target.closest('[data-place]');
       if (!b) return;

@@ -13,9 +13,11 @@ import {
   getFirestore, collection, query, where, onSnapshot, doc, runTransaction, deleteDoc, setDoc,
   serverTimestamp, arrayUnion, deleteField,
 } from 'firebase/firestore';
-import * as C from './core.js?v=16';
-import { summaryHtml, expandedHtml } from './views.js?v=16';
-import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=16';
+import * as C from './core.js?v=17';
+import { summaryHtml, expandedHtml } from './views.js?v=17';
+import { icon } from './icons.js?v=17';
+import { signHtml, flightCodes, portsHtml } from './sign.js?v=17';
+import { renderTripMap, placeCacheSize, clearPlaceCache } from './map.js?v=17';
 
 // The app's own web configuration (lib/firebase_options.dart). These values
 // identify the project; access to data is protected by sign-in and the
@@ -314,7 +316,26 @@ window.addEventListener('hashchange', () => {
   render();
   if (next !== page) window.scrollTo(0, next === 'list' ? listScroll : 0);
   page = next;
+  if (gotoId) showItem(gotoId);
+  gotoId = null;
 });
+
+/** Scrolls to an item on the Itinerary tab and marks it for a moment. */
+let gotoId = null;
+function gotoItem(tripId, itemId) {
+  if (currentTripId() === tripId && currentTab() === 'itinerary') { showItem(itemId); return; }
+  gotoId = itemId;
+  location.hash = `#/trip/${encodeURIComponent(tripId)}`;
+}
+function showItem(itemId) {
+  const row = $('detailPane').querySelector(`.item[data-id="${CSS.escape(itemId)}"]`);
+  if (!row) return;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  row.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
+  row.focus({ preventScroll: true });
+  row.classList.add('found');
+  setTimeout(() => row.classList.remove('found'), 1800);
+}
 
 // ------------------------------------------------------------------ rendering
 
@@ -322,7 +343,12 @@ function render() {
   if (!state.user) return;
   renderList();
   renderDetail();
+  // The trip line draws itself once when a trip is opened, not on every update.
+  const sign = $('detailPane').querySelector('.sign');
+  if (sign && sign.dataset.trip !== arrived) sign.classList.add('arrive');
+  arrived = sign ? sign.dataset.trip : null;
 }
+let arrived = null;
 
 function tripMatches(t, q) {
   if (!q) return true;
@@ -371,7 +397,7 @@ function renderList() {
       html += `<a class="trip-row ${t.id === selected ? 'selected' : ''} ${phase}" href="#/trip/${encodeURIComponent(t.id)}">
         <div class="tr-top"><span class="t">${esc(t.title || 'Untitled trip')}</span>
           <span class="tag st st-${esc(t.status || 'Planned')}">${esc(t.status || 'Planned')}</span></div>
-        <div class="s">${esc(range)} · ${n} night${n === 1 ? '' : 's'}${items ? ` · ${items} item${items === 1 ? '' : 's'}` : ''}</div>
+        <div class="s">${esc(range)}, ${n} night${n === 1 ? '' : 's'}${items ? `, ${items} item${items === 1 ? '' : 's'}` : ''}</div>
         ${t.destination || when ? `<div class="s2">${t.destination ? `<span class="dest">${esc(t.destination)}</span>` : ''}${when}</div>` : ''}
       </a>`;
     }
@@ -393,6 +419,9 @@ function setPane(html, force = false) {
   paneHtml = html;
   pane.innerHTML = html;
   if (key) pane.querySelector(key)?.focus({ preventScroll: true });
+  // On a phone the tabs scroll sideways: keep the open one in view.
+  const on = pane.querySelector('.tabs .on');
+  if (on) on.parentElement.scrollLeft = on.offsetLeft - on.parentElement.offsetLeft - 60;
 }
 
 /** A selector that finds the same control again after a redraw, or null. */
@@ -415,10 +444,7 @@ function renderDetail(force = false) {
   const t = id ? state.trips.get(id) : null;
   document.title = `${unconfirmed ? 'Not confirmed' : t ? t.title || 'Untitled trip' : 'My Trips'} – Travel`;
   if (unconfirmed) { setPane(unconfirmedHtml(unconfirmed.all)); return; }
-  if (!id) {
-    setPane(`<p class="empty">${state.loaded && state.trips.size ? 'Choose a trip to see its itinerary.' : ''}</p>`);
-    return;
-  }
+  if (!id) { setPane(homeHtml()); return; }
   if (!t) {
     setPane(state.loaded
       ? '<p class="empty">This trip is not available. It may have been deleted. <a href="#/">Back to trips</a></p>'
@@ -426,31 +452,19 @@ function renderDetail(force = false) {
     return;
   }
   const s = wall(t.startDate), e = wall(t.endDate);
-  const n = C.nights(s, e);
   const budget = Number(t.plannedBudgetAmount) > 0 ? `Budget ${money(t.plannedBudgetAmount, t.plannedBudgetCurrencyCode)}` : '';
-
-  let html = `
-    <button class="ghost back" onclick="location.hash='#/'">‹ Trips</button>
-    <h1>${esc(t.title || 'Untitled trip')}</h1>
-    <div class="meta">
-      <span>${esc(C.fmtDate(s))} – ${esc(C.fmtDate(e))}</span>
-      <span>${n} night${n === 1 ? '' : 's'}</span>
-      ${t.destination ? `<span>${esc(t.destination)}</span>` : ''}
-      <span class="pill st-${esc(t.status)}">${esc(t.status || 'Planned')}</span>
-      ${budget ? `<span class="cost">${esc(budget)}</span>` : ''}
-    </div>
-    ${t.summary ? `<p class="text-block">${esc(t.summary)}</p>` : ''}
+  const tab = currentTab();
+  const enc = encodeURIComponent(t.id);
+  const tabs = `<nav class="tabs">${TABS.map(([k, label]) =>
+    `<a href="#/trip/${enc}/${k}" ${k === tab ? 'class="on" aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
+  let html = `<button class="ghost back" onclick="location.hash='#/'">‹ Trips</button>
+    ${signHtml(t, state.zone, { foot: tabs, budget, brief: tab !== 'itinerary' })}
     <div class="toolbar">
       <button class="primary" data-act="add-item">Add itinerary item</button>
       <button data-act="edit-trip">Edit trip</button>
       <button class="ghost" data-act="toggle-costs" aria-pressed="${state.hideCosts}">${state.hideCosts ? 'Show costs' : 'Hide costs'}</button>
       <button class="ghost print-btn" data-act="print" title="Print this page or save it as a PDF">Print</button>
     </div>`;
-
-  const tab = currentTab();
-  const enc = encodeURIComponent(t.id);
-  html += `<nav class="tabs">${TABS.map(([k, label]) =>
-    `<a href="#/trip/${enc}/${k}" ${k === tab ? 'class="on" aria-current="page"' : ''}>${label}</a>`).join('')}</nav>`;
 
   if (tab === 'summary') { setPane(html + summaryHtml(t, state.zone)); return; }
   if (tab === 'expanded') { setPane(html + expandedHtml(t, state.zone)); return; }
@@ -495,17 +509,34 @@ function renderDetail(force = false) {
     const is = wall(it.startDate);
     const day = C.wallDay(is);
     if (day !== lastDay) {
+      if (lastDay) html += '</div></section>';
       const no = day >= first && day <= last ? `<span class="day-no">Day ${C.nights(first, day) + 1}</span>` : '';
-      html += `<div class="day${onTrip && day < today ? ' past' : ''}"${day === next ? ' id="today"' : ''}>${esc(C.fmtDay(is))}${no}${
-        day === today ? '<span class="tag now">Today</span>' : ''}</div>`;
+      const [wd, dn, mon] = C.fmtDate(is).replace(',', '').split(' ');
+      html += `<section class="day-group${onTrip && day < today ? ' past' : ''}"><div class="day"${day === next ? ' id="today"' : ''}>
+        <h3 class="day-sign"><span class="sr">${esc(C.fmtDay(is))}</span><span aria-hidden="true">${esc(wd)}</span><b aria-hidden="true">${esc(dn)}</b><span aria-hidden="true">${esc(mon)}</span></h3>
+        <p class="day-info">${no}${day === today ? '<span class="tag now">Today</span>' : ''}</p></div><div class="day-items">`;
       lastDay = day;
     }
     html += itemRowHtml(t, it);
   }
+  if (lastDay) html += '</div></section>';
 
   if (t.notes) html += `<h2 class="section">Notes</h2><p class="text-block">${esc(t.notes)}</p>`;
   html += readOnlySections(t);
   setPane(html);
+}
+
+/** With no trip chosen: the signs of the trip under way and the next one. */
+function homeHtml() {
+  if (!state.loaded || !state.trips.size) return '<p class="empty"></p>';
+  const today = C.wallDay(C.nowWall());
+  const coming = C.sortedTrips([...state.trips.values()])
+    .filter(t => t.status !== 'Cancelled' && C.wallDay(wall(t.endDate)) >= today);
+  if (!coming.length) return '<p class="empty">Choose a trip to see its itinerary.</p>';
+  const sign = (t, heading) => `<h1 class="home-title">${heading}</h1>${signHtml(t, state.zone, {
+    foot: `<nav class="tabs"><a href="#/trip/${encodeURIComponent(t.id)}">Open this trip</a></nav>`, heading: 'h2' })}`;
+  const under = C.wallDay(wall(coming[0].startDate)) <= today;
+  return sign(coming[0], under ? 'Under way now' : 'Your next trip') + (under && coming[1] ? sign(coming[1], 'Next trip') : '');
 }
 
 /** "Trip check": likely gaps in a trip still to come or under way. Folded until you open it. */
@@ -526,7 +557,7 @@ function itemRowHtml(t, it, opts = {}) {
   const day = C.wallDay(is);
   const driveRoute = it.category === 'Drive' ? C.driveRoute(it) : [];
   const where = driveRoute.length
-    ? driveRoute.map(p => esc(p.place) + (p.cycling ? ' <span title="Cycling viewing stop">🚲</span>' : '')).join(' <span class="arrow">→</span> ')
+    ? driveRoute.map(p => esc(p.place) + (p.cycling ? ` <span title="Cycling viewing stop">${icon('Cycling')}</span>` : '')).join(' <span class="arrow">→</span> ')
     : C.ROUTE_CATEGORIES.has(it.category) && (it.departureLocation || it.arrivalLocation)
     ? `${esc(it.departureLocation || '?')} <span class="arrow">→</span> ${esc(it.arrivalLocation || '?')}` : esc(it.location || '');
   // End: a time on the same day, else the day and time it ends.
@@ -539,13 +570,17 @@ function itemRowHtml(t, it, opts = {}) {
     driveStopCount ? `${driveStopCount} stop${driveStopCount === 1 ? '' : 's'}` : ''].filter(Boolean).map(esc);
   const subTrip = sub ? `<span class="tag">${esc(sub.number ? `${sub.number} ${sub.title}` : sub.title)}</span>` : '';
   const trip = opts.tripId ? ` data-trip="${esc(opts.tripId)}"` : '';
+  const codes = it.category === 'Flight' ? flightCodes(it.title) : null;
+  const title = codes ? `<span class="title pass"><b>${codes.from}</b><span class="path"><span class="sr"> to </span>${icon('Flight')}</span><b>${codes.to}</b>${
+    codes.rest ? `<span class="flight-no">${esc(codes.rest)}</span>` : ''}</span>` : `<span class="title">${esc(it.title || it.category)}</span>`;
   return `<button class="item" data-cat="${esc(it.category)}" data-act="edit-item" data-id="${esc(it.id)}"${trip}>
       <span class="when">${opts.showDay ? `<span class="on">${esc(C.fmtShort(is))}</span>` : ''}<span class="start">${esc(C.fmtTime(is))}</span>${end ? `<span class="end">to ${esc(end)}</span>` : ''}</span>
-      <span class="icon" aria-hidden="true">${C.categoryIcon(it.category)}</span>
+      <span class="icon" title="${esc(it.category)}">${icon(it.category)}</span>
       <span class="body">
-        <span class="title">${esc(it.title || it.category)}</span>
+        ${title}
         ${where ? `<span class="where">${where}</span>` : ''}
-        ${extra.length || subTrip ? `<span class="extra">${extra.length ? `<span>${extra.join(' · ')}</span>` : ''}${subTrip}</span>` : ''}
+        ${extra.length || subTrip ? `<span class="extra">${extra.length ? `<span>${extra.join(', ')}</span>` : ''}${subTrip}</span>` : ''}
+        ${it.category === 'Cruise' && !opts.showDay ? portsHtml(it, state.zone) : ''}
       </span>
       <span class="flags">
         <span class="state ${it.isConfirmed ? 'ok' : 'no'}">${it.isConfirmed ? 'Confirmed' : 'Not confirmed'}</span>
@@ -577,7 +612,7 @@ function unconfirmedHtml(all) {
     const enc = encodeURIComponent(t.id);
     html += `<h2 class="section uc-trip${past ? ' past' : ''}">
       <a href="#/trip/${enc}">${esc(t.title || 'Untitled trip')}</a>
-      <span class="badge">${esc(C.fmtShort(s))} – ${esc(C.fmtShort(e))} ${esc(C.wallDay(e).slice(0, 4))} · ${items.length} not confirmed</span>
+      <span class="badge">${esc(C.fmtShort(s))} – ${esc(C.fmtShort(e))} ${esc(C.wallDay(e).slice(0, 4))}, ${items.length} not confirmed</span>
       <a class="uc-open" href="#/trip/${enc}">Open trip ›</a></h2>`;
     html += items.map(it => itemRowHtml(t, it, { tripId: t.id, showDay: true })).join('');
   }
@@ -628,7 +663,7 @@ function sharingHtml(t) {
 
   // Website link (for all shared trips)
   let html = `<section class="ff-card">
-    <div class="ff-head"><h3>Main link <span class="muted small">· all shared trips</span></h3>
+    <div class="ff-head"><h3>Main link <span class="muted small">for all shared trips</span></h3>
       ${f ? `<span class="ff-badge ${on ? 'on' : 'off'}">${on ? 'On' : 'Off'}</span>` : ''}</div>`;
   if (!f) {
     html += '<p class="muted">Loading…</p>';
@@ -654,7 +689,7 @@ function sharingHtml(t) {
   const anywhere = shared || own;
   html += `<section class="ff-card">
     <div class="ff-head"><h3>This trip</h3>
-      <span class="ff-badge ${anywhere ? 'on' : 'off'}">${anywhere ? `Shared · ${n} of ${items.length}` : 'Not shared'}</span></div>
+      <span class="ff-badge ${anywhere ? 'on' : 'off'}">${anywhere ? `Shared, ${n} of ${items.length}` : 'Not shared'}</span></div>
     <label class="switch"><input type="checkbox" data-share="trip" ${shared ? 'checked' : ''}><span class="track"></span>
       <span><strong>Share on the main link</strong><br><span class="muted small">Together with your other shared trips.</span></span></label>
     <label class="switch ${anywhere ? '' : 'dim'}"><input type="checkbox" data-share="new" ${t.followNewItems !== false ? 'checked' : ''} ${anywhere ? '' : 'disabled'}><span class="track"></span>
@@ -688,8 +723,8 @@ function sharingHtml(t) {
       html += `<label class="ff-item ${yes ? '' : 'off'}" data-cat="${esc(i.category)}">
         <input type="checkbox" data-share-item="${esc(i.id)}" ${yes ? 'checked' : ''}>
         <span class="ff-time">${esc(C.fmtTime(w))}</span>
-        <span class="ff-icon" aria-hidden="true">${C.categoryIcon(i.category)}</span>
-        <span class="ff-title">${esc(i.title || i.category)}<span class="muted small"> · ${esc(i.category)}</span></span>
+        <span class="ff-icon" aria-hidden="true">${icon(i.category)}</span>
+        <span class="ff-title">${esc(i.title || i.category)}<span class="muted small ff-type">${esc(i.category)}</span></span>
       </label>`;
     }
     html += '</section>';
@@ -819,6 +854,7 @@ $('detailPane').addEventListener('click', e => {
   if (act === 'print') window.print();
   if (act === 'go-today') $('today')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   if (act === 'add-item') openItem(id, null);
+  if (act === 'goto-item') gotoItem(b.dataset.trip, b.dataset.id);
   if (act === 'edit-item') openItem(b.dataset.trip || id, b.dataset.id);
   if (act === 'share-all' || act === 'share-none') setItemsShared(id, act === 'share-all').catch(err => toast(friendly(err), 6000));
   if (act.startsWith('link-')) linkAction(act);
@@ -932,7 +968,7 @@ function openTrip(id) {
   form.title.focus();
 }
 
-/** "8 nights · Wed 20 Jan – Thu 28 Jan 2027" under the dates. */
+/** "8 nights, Wed 20 Jan – Thu 28 Jan 2027" under the dates. */
 function updateTripNights() {
   const f = $('tripForm');
   const a = f.startDate.value, b = f.endDate.value;
@@ -940,7 +976,7 @@ function updateTripNights() {
   if (!a || !b) { el.textContent = ''; return; }
   if (b < a) { el.textContent = 'The end is before the start.'; return; }
   const n = C.nights(a, b);
-  el.textContent = `${n} night${n === 1 ? '' : 's'} · ${C.fmtDate(a)} – ${C.fmtDate(b)}`;
+  el.textContent = `${n} night${n === 1 ? '' : 's'}, ${C.fmtDate(a)} – ${C.fmtDate(b)}`;
 }
 linkDates($('tripForm'), () => !tripEdit?.id);
 linkDates($('itemForm'), () => !itemEdit?.itemId);
@@ -1082,7 +1118,7 @@ function driveStopRowHtml(s) {
     <span class="dnum" aria-hidden="true"></span>
     <input class="d-place" value="${esc(s.placeName || '')}" placeholder="Place" aria-label="Stop">
     <label class="check small" title="A stop made to watch cycling (shown with a bike on the map)">
-      <input type="checkbox" class="d-cycling" ${s.cycling ? 'checked' : ''}> 🚲 Cycling</label>
+      <input type="checkbox" class="d-cycling" ${s.cycling ? 'checked' : ''}> ${icon('Cycling')} Cycling</label>
     <button type="button" class="ghost" data-dstop-up title="Move up">↑</button>
     <button type="button" class="ghost" data-dstop-remove title="Remove this stop">✕</button>
   </div>`;
@@ -1154,7 +1190,7 @@ function buildCruiseEditor(trip, item) {
     ${activities.length ? `<div class="activities"><span class="legend-like">Cruise activities</span>
       ${activities.map(a => {
         const w = wall(a.startDate);
-        return `<button type="button" class="ghost act" data-open-item="${esc(a.id)}">${C.categoryIcon(a.category)} ${esc(a.title || a.category)}
+        return `<button type="button" class="ghost act" data-open-item="${esc(a.id)}">${icon(a.category)} ${esc(a.title || a.category)}
           <span class="muted small">${esc(C.fmtShort(w))} ${esc(C.fmtTime(w))}</span></button>`;
       }).join('')}</div>` : ''}`;
 }

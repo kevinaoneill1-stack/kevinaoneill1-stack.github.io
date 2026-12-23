@@ -2,7 +2,8 @@
 // (summary_pages.dart). This is your private site, so costs and confirmation
 // numbers are shown.
 
-import * as C from './core.js?v=16';
+import * as C from './core.js?v=17';
+import { icon } from './icons.js?v=17';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -57,7 +58,7 @@ export function summaryHtml(trip, zone) {
       <td class="c-dot">${dot(i.isConfirmed)}</td>
       <td class="c-date">${first ? esc(shortDay(w)) : ''}</td>
       <td class="c-time num">${esc(C.fmtTime(w))}</td>
-      <td class="c-type"><span aria-hidden="true">${C.categoryIcon(i.category)}</span> ${esc(i.category)}</td>
+      <td class="c-type">${icon(i.category)} ${esc(i.category)}</td>
       <td class="c-title"><button type="button" class="row-open">${esc(C.parseNumberedTitle(i.title).title || i.category)}</button></td>
       <td class="c-prov">${esc(i.providerName || '')}</td>
       <td class="c-conf">${esc(i.confirmationNumber || '')}</td>
@@ -89,13 +90,12 @@ export function expandedHtml(trip, zone) {
       .filter(Boolean).join(' ');
     const marker = r.sub ? '<span class="x-arrow">↳</span>' : dot(r.confirmed);
     const pn = !r.sub && r.item ? C.costPerNight(r.item, zone) : null;
-    const icon = r.item ? C.categoryIcon(r.item.category) : (r.type === 'At Sea' ? '🌊' : '⚓');
     const clickable = r.item ? ` data-act="edit-item" data-id="${esc(r.item.id)}"` : '';
     return `<div class="${cls}"${clickable}>
       <span class="x-mark">${marker}</span>
       <span class="x-date">${first ? esc(shortDay(r.date)) : ''}</span>
       <span class="x-time">${esc(r.time)}</span>
-      <span class="x-type"><span aria-hidden="true">${icon}</span> ${esc(r.type)}</span>
+      <span class="x-type">${icon(r.item ? r.item.category : r.type)} ${esc(r.type)}</span>
       <span class="x-title">${r.item ? `<button type="button" class="row-open">${esc(r.title)}</button>` : esc(r.title)}</span>
       <span class="x-pn">${pn === null ? '' : `${esc(money(pn, r.item.currencyCode))}<small> / night</small>`}</span>
     </div>`;
